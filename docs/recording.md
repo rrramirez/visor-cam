@@ -89,8 +89,9 @@ removes what's left (`import::leftovers`: `.partial` files, and empty take or
 voiceover files the project doesn't name), unless a copy into it, an agent's
 or a closed editor's, is still running (`App::copies`). `Prepared::copy`
 copies them in: each is written as `.partial`, and all are renamed once the
-last is done, so a file under its own name is never one of an addition cut
-short. On failure or cancel they're removed again, but never a file with
+last is done, so until then only `.partial` and empty files can be left. (If
+Visor is killed after that but before the project is saved, a moment later,
+the finished files stay; a voiceover's go when the editor closes.) On failure or cancel they're removed again, but never a file with
 something in it that the copy didn't put there. Then `Project::add` puts each
 at the recording's end: its takes after `duration_us`, its clips in its own
 play order (`EditList::append_edit`, which keeps what it had removed, and its

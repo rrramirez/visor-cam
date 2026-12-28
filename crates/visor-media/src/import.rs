@@ -260,8 +260,8 @@ fn prepare_into(
 impl Prepared {
     /// Copies the files into `dir`, telling `progress` how far it is over
     /// all of them. On failure or `cancel`, all of its files are removed.
-    /// They get their names once all are copied, so if Visor quits during
-    /// it, only `.partial` and empty files are left ([`leftovers`]).
+    /// They get their names once all are copied, so if Visor quits before
+    /// then, only `.partial` and empty files are left ([`leftovers`]).
     pub fn copy(
         &self,
         dir: &Path,
