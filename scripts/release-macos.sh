@@ -174,8 +174,7 @@ if $publish; then
     cp "$feed" "$main/site/appcast.xml"
     git -C "$main" add site/appcast.xml
     git -C "$main" commit -q -m "Release $version: update feed" \
-        -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013s7xb2wD6CNckNdeb1rn2s"
+        -m "Co-Authored-By: Claude Code <noreply@anthropic.com>"
     git -C "$main" push -q origin HEAD:main
     git worktree remove --force "$main"
     echo "Released $tag. The feed is committed to main: git pull there."
