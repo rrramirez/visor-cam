@@ -105,6 +105,39 @@ fn clip_sound_default() -> f64 {
     0.25
 }
 
+impl Voiceover {
+    /// The files it plays: its voice and its camera.
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        let camera = self.camera.as_ref().map(|c| c.file.as_str());
+        self.voice.as_deref().into_iter().chain(camera)
+    }
+
+    /// As it is `by` later in source time: from an added recording's own
+    /// time to where it was added.
+    pub fn later(mut self, by: Micros) -> Self {
+        for p in &mut self.pieces {
+            p.start_us = p.start_us.saturating_add(by);
+            p.end_us = p.end_us.saturating_add(by);
+        }
+        self
+    }
+
+    /// The other way round from [`later`](Self::later).
+    fn earlier(mut self, by: Micros) -> Self {
+        for p in &mut self.pieces {
+            p.start_us = p.start_us.saturating_sub(by);
+            p.end_us = p.end_us.saturating_sub(by);
+        }
+        self
+    }
+
+    /// Whether all it covers is from source time `at` on: it came with what
+    /// was added there.
+    pub fn is_from(&self, at: Micros) -> bool {
+        !self.pieces.is_empty() && self.pieces.iter().all(|p| p.start_us >= at)
+    }
+}
+
 /// A stretch of source time a voiceover covers, and where in its files it
 /// starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,6 +259,7 @@ pub struct Addition {
     pub edit: EditList,
     pub markers: Vec<Marker>,
     pub blurs: Vec<Blur>,
+    pub voiceovers: Vec<Voiceover>,
     /// Its frame size, to keep its blurs over what they hid when it shows
     /// with black bars.
     pub size: Option<(u32, u32)>,
@@ -493,17 +527,7 @@ impl Project {
         &self,
         names: impl IntoIterator<Item = &'a str>,
     ) -> Vec<String> {
-        let used: Vec<&str> = self
-            .voiceovers
-            .iter()
-            .flat_map(|v| {
-                [
-                    v.voice.as_deref(),
-                    v.camera.as_ref().map(|c| c.file.as_str()),
-                ]
-            })
-            .flatten()
-            .collect();
+        let used: Vec<&str> = self.voiceovers.iter().flat_map(Voiceover::files).collect();
         names
             .into_iter()
             .filter(|n| is_voiceover_file(n))
@@ -634,8 +658,8 @@ impl Project {
     }
 
     /// Adds another recording or a video after everything: its pieces as
-    /// takes, its clips (in its order) as the last ones, its markers and
-    /// blurs. Blurs here don't go on over it: it's other footage. Returns
+    /// takes, its clips (in its order) as the last ones, its markers, blurs
+    /// and voiceovers. Blurs here don't go on over it: it's other footage. Returns
     /// the source time it starts at.
     pub fn add(&mut self, addition: Addition) -> Micros {
         let start = self.duration_us;
@@ -658,6 +682,8 @@ impl Project {
                 ..m
             }));
         self.markers.sort_by_key(|m| m.at_us);
+        self.voiceovers
+            .extend(addition.voiceovers.into_iter().map(|v| v.later(start)));
         let frame = self
             .tracks
             .screen
@@ -691,7 +717,7 @@ impl Project {
     }
 
     /// Takes out what was added from source time `at` on, as it is now:
-    /// the takes, clips, markers and blurs from there, which
+    /// the takes, clips, markers, blurs and voiceovers from there, which
     /// [`add`](Self::add) puts back.
     pub fn take_addition(&mut self, at: Micros) -> Addition {
         let (pieces, takes) = std::mem::take(&mut self.takes)
@@ -709,6 +735,10 @@ impl Project {
             .partition(|b| b.start_us >= at);
         self.blurs = kept;
         let blurs: Vec<Blur> = blurs;
+        let (voiceovers, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.voiceovers)
+            .into_iter()
+            .partition(|v| v.is_from(at));
+        self.voiceovers = kept;
         let duration_us = self.duration_us.saturating_sub(at);
         self.duration_us = at.min(self.duration_us);
         Addition {
@@ -736,6 +766,7 @@ impl Project {
                     ..b
                 })
                 .collect(),
+            voiceovers: voiceovers.into_iter().map(|v| v.earlier(at)).collect(),
             size: None,
         }
     }
@@ -766,6 +797,53 @@ impl Project {
                 !stems.iter().any(|s| s.ends_with(&tail))
             })
             .unwrap_or(2)
+    }
+
+    /// Keeps the lowest number (from 1) free for a voiceover's files, as
+    /// empty ones in `dir` (its `voice`, its `camera` or both), and returns
+    /// it. A number a file in `dir` or a voiceover here has isn't free: one
+    /// deleted or undone may still be wanted, and one being recorded or
+    /// copied in is. Nothing already there is ever opened.
+    pub fn reserve_voiceover(&self, dir: &Path, voice: bool, camera: bool) -> io::Result<usize> {
+        let mut n = 0;
+        'next: loop {
+            n += 1;
+            let names = [voice_file(n), voice_camera_file(n)];
+            let taken = |name: &String| {
+                self.voiceovers.iter().any(|v| v.files().any(|f| f == name))
+                    || dir.join(name).symlink_metadata().is_ok()
+            };
+            if names.iter().any(taken) {
+                continue;
+            }
+            let mut made = Vec::new();
+            for (name, _) in names
+                .iter()
+                .zip([voice, camera])
+                .filter(|(_, wanted)| *wanted)
+            {
+                let path = dir.join(name);
+                // Made only if it still isn't there: another may have been
+                // quicker.
+                let result = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path);
+                match result {
+                    Ok(_) => made.push(path),
+                    Err(e) => {
+                        for path in made {
+                            let _ = fs::remove_file(path);
+                        }
+                        if e.kind() == io::ErrorKind::AlreadyExists {
+                            continue 'next;
+                        }
+                        return Err(e);
+                    }
+                }
+            }
+            return Ok(n);
+        }
     }
 
     /// Length of the exported video: the kept time, sped up or slowed down.
@@ -861,6 +939,15 @@ impl Project {
                     "track file outside the project folder",
                 ));
             }
+        }
+        let voiceovers = self.voiceovers.iter();
+        if !voiceovers
+            .flat_map(Voiceover::files)
+            .all(is_plain_file_name)
+        {
+            return Err(ProjectError::Invalid(
+                "voiceover file outside the project folder",
+            ));
         }
         let mut end = 0;
         for take in &self.takes {
@@ -994,6 +1081,16 @@ pub fn folder_name(title: &str) -> Option<String> {
     } else {
         name.to_string()
     })
+}
+
+/// The voice file of voiceover number `n`.
+pub fn voice_file(n: usize) -> String {
+    format!("voice-{n}.m4a")
+}
+
+/// The camera file of voiceover number `n`.
+pub fn voice_camera_file(n: usize) -> String {
+    format!("vcam-{n}.mp4")
 }
 
 /// Whether `name` is a voiceover's file: `voice-N.m4a` or `vcam-N.mp4`.
@@ -1436,6 +1533,7 @@ mod tests {
                 text: "There".into(),
             }],
             blurs: vec![blur(4, 9, 0.5, 0.0, 0.5, 1.0)],
+            voiceovers: Vec::new(),
             size: Some((800, 800)),
         };
         assert_eq!(p.add(added), 20);
@@ -1486,6 +1584,7 @@ mod tests {
             edit: EditList::full(5),
             markers: Vec::new(),
             blurs: Vec::new(),
+            voiceovers: Vec::new(),
             size: None,
         });
         m.take_addition(20);
@@ -1522,6 +1621,109 @@ mod tests {
         fs::write(dir.join("screen-2.mov"), b"").unwrap();
         assert_eq!(before.free_take_number(&dir), 3);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_added_recordings_voiceovers_come_after_this_ones_and_go_with_it() {
+        let vo = |n: usize, clip_sound, pieces: &[(Micros, Micros, Micros)]| Voiceover {
+            pieces: pieces
+                .iter()
+                .map(|&(start_us, end_us, file_us)| VoicePiece {
+                    start_us,
+                    end_us,
+                    file_us,
+                })
+                .collect(),
+            voice: Some(format!("voice-{n}.m4a")),
+            camera: track(&format!("vcam-{n}.mp4")),
+            clip_sound,
+        };
+        let mut p = Project::new("Demo", "2026-12-28T10:00:00Z", 20);
+        // Up to this recording's very end.
+        p.voiceovers = vec![vo(1, 0.25, &[(15, 20, 0)])];
+        let before = p.clone();
+        let added = Addition {
+            duration_us: 10,
+            pieces: Vec::new(),
+            edit: EditList::full(10),
+            markers: Vec::new(),
+            blurs: Vec::new(),
+            // From its very start, over two clips it played the other way
+            // round; and another over the first.
+            voiceovers: vec![
+                vo(2, 0.0, &[(6, 9, 0), (0, 4, 3)]),
+                vo(3, 0.5, &[(7, 8, 1)]),
+            ],
+            size: None,
+        };
+        assert_eq!(p.add(added.clone()), 20);
+        assert_eq!(
+            p.voiceovers,
+            [
+                vo(1, 0.25, &[(15, 20, 0)]),
+                vo(2, 0.0, &[(26, 29, 0), (20, 24, 3)]),
+                vo(3, 0.5, &[(27, 28, 1)]),
+            ]
+        );
+
+        // Taken out again (to undo it) and put back.
+        let mut q = p.clone();
+        let part = q.take_addition(20);
+        assert_eq!(q, before);
+        assert_eq!(part.voiceovers, added.voiceovers);
+        q.add(part);
+        assert_eq!(q, p);
+
+        // Recording more after it leaves them where they are.
+        p.begin_take(Tracks::default());
+        let voiceovers = p.voiceovers.clone();
+        p.finish_take(5, Vec::new());
+        assert_eq!(p.voiceovers, voiceovers);
+    }
+
+    #[test]
+    fn voiceover_numbers_are_kept_without_touching_whats_there() {
+        let dir = std::env::temp_dir().join(format!("visor-vo-n-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("voice-1.m4a"), b"voice").unwrap();
+        fs::write(dir.join("vcam-2.mp4"), b"camera").unwrap();
+        let mut p = Project::new("Demo", "2026-12-28T10:00:00Z", 20);
+        // Its file is gone, but another in its place would play for it.
+        p.voiceovers.push(Voiceover {
+            pieces: Vec::new(),
+            voice: Some("voice-3.m4a".into()),
+            camera: None,
+            clip_sound: 0.25,
+        });
+        assert_eq!(p.reserve_voiceover(&dir, true, true).unwrap(), 4);
+        assert_eq!(p.reserve_voiceover(&dir, true, false).unwrap(), 5);
+        assert_eq!(p.reserve_voiceover(&dir, false, true).unwrap(), 6);
+        let len = |name: &str| fs::metadata(dir.join(name)).ok().map(|m| m.len());
+        assert_eq!(len("voice-4.m4a"), Some(0));
+        assert_eq!(len("vcam-4.mp4"), Some(0));
+        assert_eq!((len("voice-5.m4a"), len("vcam-5.mp4")), (Some(0), None));
+        assert_eq!((len("voice-6.m4a"), len("vcam-6.mp4")), (None, Some(0)));
+        assert_eq!(len("voice-1.m4a"), Some(5));
+        assert_eq!(len("vcam-2.mp4"), Some(6));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_voiceover_file_outside_the_folder_is_refused() {
+        let mut p = Project::new("Demo", "2026-12-28T10:00:00Z", 20);
+        p.voiceovers.push(Voiceover {
+            pieces: Vec::new(),
+            voice: Some("voice-1.m4a".into()),
+            camera: track("vcam-1.mp4"),
+            clip_sound: 0.25,
+        });
+        assert!(p.validate().is_ok());
+        p.voiceovers[0].voice = Some("../secret.m4a".into());
+        assert!(p.validate().is_err());
+        p.voiceovers[0].voice = None;
+        p.voiceovers[0].camera = track("/etc/passwd");
+        assert!(p.validate().is_err());
     }
 
     #[test]

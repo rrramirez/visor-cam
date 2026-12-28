@@ -3126,6 +3126,7 @@ mod tests {
             edit,
             markers: vec![marker(4)],
             blurs: vec![blur(1, 3)],
+            voiceovers: Vec::new(),
             size: None,
         };
         let mut steps = before();

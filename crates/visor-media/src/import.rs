@@ -394,6 +394,7 @@ fn recording(
         edit: theirs.edit,
         markers: theirs.markers,
         blurs: theirs.blurs,
+        voiceovers: Vec::new(),
         size,
     })
 }
@@ -445,6 +446,7 @@ fn video(
         edit: EditList::full(info.duration),
         markers: Vec::new(),
         blurs: Vec::new(),
+        voiceovers: Vec::new(),
         size: Some(info.size),
     })
 }
