@@ -62,7 +62,8 @@ there, or the next version announces it again.
   check automatically, or choose *Check for Updates…*; the site promises it.
   Sparkle checks at once when its allowed channels change after it starts, even
   if automatic checks are off. So `Updater::start` gives the delegate the choice
-  first, and `reset_cycle` does nothing unless automatic checks are on.
+  first, `reset_cycle` does nothing unless automatic checks are on, and the
+  delegate refuses any check in the background without them (`may_check`).
 - **Releases only go up.** The script refuses a version that isn't newer than the
   last stable one, which would take the site and its Download button back.
 

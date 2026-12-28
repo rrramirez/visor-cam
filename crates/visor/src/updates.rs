@@ -15,6 +15,15 @@ fn channels(release_candidates: bool) -> &'static [&'static str] {
     if release_candidates { &["rc"] } else { &[] }
 }
 
+/// Whether Sparkle may go online for a check of this kind
+/// (`SPUUpdateCheck`). It has ways to check in the background without automatic
+/// checks being on, such as a change of channels; Visor doesn't.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn may_check(check: isize, automatic: bool) -> bool {
+    const IN_BACKGROUND: isize = 1;
+    check != IN_BACKGROUND || automatic
+}
+
 pub struct Updater {
     #[cfg(target_os = "macos")]
     controller: objc2::rc::Retained<objc2::runtime::AnyObject>,
@@ -69,7 +78,7 @@ mod macos {
     use objc2::rc::{Allocated, Retained};
     use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject};
     use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-    use objc2_foundation::{NSBundle, NSSet, NSString};
+    use objc2_foundation::{NSBundle, NSError, NSSet, NSString};
 
     define_class!(
         // SAFETY: NSObject has no subclassing requirements, and Delegate
@@ -91,6 +100,33 @@ mod macos {
                     .map(|name| NSString::from_str(name))
                     .collect();
                 NSSet::from_retained_slice(&names)
+            }
+
+            // SAFETY: as above; the check is an SPUUpdateCheck (NSInteger),
+            // the error an NSError ** to fill in when refusing.
+            #[unsafe(method(updater:mayPerformUpdateCheck:error:))]
+            fn may_check(
+                &self,
+                updater: &AnyObject,
+                check: isize,
+                error: *mut *mut NSError,
+            ) -> Bool {
+                // SAFETY: a BOOL property of SPUUpdater, on the main thread.
+                let automatic: bool = unsafe { msg_send![updater, automaticallyChecksForUpdates] };
+                let may = super::may_check(check, automatic);
+                if !may && !error.is_null() {
+                    // SAFETY: a code and domain are all an NSError needs. The
+                    // caller takes it autoreleased, as Cocoa's errors are.
+                    unsafe {
+                        let refused = NSError::errorWithDomain_code_userInfo(
+                            &NSString::from_str("com.rrramirez.visor.updates"),
+                            1,
+                            None,
+                        );
+                        *error = Retained::autorelease_ptr(refused);
+                    }
+                }
+                Bool::new(may)
             }
 
             // SAFETY: as above; the item is an SUAppcastItem.
@@ -173,7 +209,15 @@ mod macos {
 
 #[cfg(test)]
 mod tests {
-    use super::channels;
+    use super::{channels, may_check};
+
+    #[test]
+    fn visor_only_goes_online_in_the_background_with_a_yes() {
+        let (by_the_user, in_the_background) = (0, 1);
+        assert!(!may_check(in_the_background, false));
+        assert!(may_check(in_the_background, true));
+        assert!(may_check(by_the_user, false));
+    }
 
     #[test]
     fn only_those_who_opted_in_look_for_release_candidates() {
