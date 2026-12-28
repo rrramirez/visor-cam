@@ -68,7 +68,11 @@ fn tool_list() -> Value {
                     },
                     "folder": {
                         "type": "string",
-                        "description": "Record more onto this stopped recording (its folder, as stop_recording returns it) instead of starting a new one: what's recorded is added at its end as another clip, from what it was recorded from unless other arguments say otherwise. stop_recording then returns the whole recording.",
+                        "description": "Record more onto this stopped recording (its folder, as stop_recording returns it) instead of starting a new one: what's recorded is added as another clip, at its end (or see before_seconds), from what it was recorded from unless other arguments say otherwise. stop_recording then returns the whole recording.",
+                    },
+                    "before_seconds": {
+                        "type": "number",
+                        "description": "With folder: play what's recorded just before the clip that plays at this moment (recorded seconds), as edit_clips move does. To put it inside a clip, split that clip there first (edit_clips). Left out: last.",
                     },
                     "target": {
                         "type": "string",
@@ -204,7 +208,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "add_video",
-            "description": "Adds video files (MP4, MOV, M4V, MKV or WebM) or other Visor recordings (their folders) at the end of a stopped recording, in the order given, as clips the user can move. A Visor recording comes as it was edited, with its markers and blurs. The files are copied into the recording. If it's open in Visor's editor the change shows there and the user can undo it. Returns where each landed, in recorded seconds, and the clips kept.",
+            "description": "Adds video files (MP4, MOV, M4V, MKV or WebM) or other Visor recordings (their folders) to a stopped recording, at its end or before one of its clips (before_seconds), in the order given, as clips the user can move. A Visor recording comes as it was edited, with its markers and blurs. The files are copied into the recording. If it's open in Visor's editor the change shows there and the user can undo it. Returns where each landed, in recorded seconds, and the clips kept.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -212,6 +216,10 @@ fn tool_list() -> Value {
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "Absolute paths (or starting with ~/) of the video files or recording folders to add.",
+                    },
+                    "before_seconds": {
+                        "type": "number",
+                        "description": "Play them just before the clip that plays at this moment (recorded seconds), as edit_clips move does. To put them inside a clip, split that clip there first (edit_clips). Left out: last.",
                     },
                     "folder": folder_schema(),
                 },
