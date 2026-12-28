@@ -35,7 +35,7 @@ pub struct Removed {
     pub end: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EditList {
     keep: Vec<Range>,
     /// How much of what was removed just before a clip (by the clip's start

@@ -58,6 +58,20 @@ pub fn move_clip(p: &Project, t: Micros, before: Option<Micros>) -> Result<EditL
     Ok(edit)
 }
 
+/// Where new clips go to play just before the clip at `before` (as
+/// [`move_clip`] puts one), or last without it: a place as
+/// [`EditList::insert`] takes it.
+pub fn place_before(p: &Project, before: Option<Micros>) -> Result<Option<Micros>, String> {
+    let Some(b) = before else { return Ok(None) };
+    let clip = p.edit.clip_at(b).ok_or_else(|| {
+        format!(
+            "No clip plays at {} (before_seconds): it's removed or past the end.",
+            at(b)
+        )
+    })?;
+    Ok(Some(p.edit.ranges()[clip].0))
+}
+
 /// The edit with the removed stretch at `t` brought back, next to the clip
 /// it was removed from.
 pub fn bring_back_at(p: &Project, t: Micros) -> Result<EditList, String> {
@@ -603,6 +617,20 @@ mod tests {
         let e = bring_back_at(&p, 6 * S).unwrap();
         assert_eq!(e.duration(), 20 * S);
         assert!(bring_back_at(&p, 9 * S).is_err());
+    }
+
+    #[test]
+    fn a_place_is_before_the_clip_at_a_moment() {
+        let p = demo();
+        assert_eq!(place_before(&p, None), Ok(None));
+        // Anywhere in the clip means before it, as moving one does.
+        assert_eq!(place_before(&p, Some(8 * S)), Ok(Some(8 * S)));
+        assert_eq!(place_before(&p, Some(10 * S)), Ok(Some(8 * S)));
+        assert_eq!(place_before(&p, Some(15 * S)), Ok(Some(12 * S)));
+        // Removed, or past the end.
+        for bad in [6 * S, 20 * S] {
+            assert!(place_before(&p, Some(bad)).unwrap_err().contains("No clip"));
+        }
     }
 
     #[test]

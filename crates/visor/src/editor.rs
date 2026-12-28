@@ -96,6 +96,8 @@ pub type AddReply = Box<dyn FnOnce(Result<(Project, Vec<Micros>), String>)>;
 struct AddJob {
     cancel: Arc<AtomicBool>,
     progress: Arc<AtomicU32>,
+    /// Where they go: just before this source time plays, or last.
+    place: Option<Micros>,
     result: Arc<Mutex<Option<anyhow::Result<visor_media::import::Prepared>>>>,
     reply: Option<AddReply>,
 }
@@ -106,16 +108,31 @@ enum Step {
     Edit(EditList),
     Markers(Vec<Marker>),
     Blurs(Vec<Blur>),
-    /// Recordings or videos added from this source time on: undoing takes
-    /// them out (to redo).
-    Added(Micros),
-    /// What was added from that time on, taken out (to undo), to put back.
-    TakenOut(Micros, Addition),
+    /// Recordings or videos added: undoing takes them out (to redo).
+    Added(Added),
+    /// What was added from that source time on, to play just before the
+    /// second one does (or last), taken out (to undo), to put back.
+    TakenOut(Micros, Option<Micros>, Addition),
     Voiceovers(Vec<visor_core::Voiceover>),
 }
 
+/// An addition that can be undone.
+#[derive(Default)]
+struct Added {
+    /// The source time it starts at: what's from there on is it.
+    at: Micros,
+    /// Where it was put: just before this source time plays, or last.
+    place: Option<Micros>,
+    /// The edit as it was without it. Kept, as from the clips alone a clip
+    /// cut to make room can't be told from one the user had cut there.
+    before: EditList,
+    /// Likewise the edits in the steps below it (see [`add_to_steps`]).
+    steps_before: Vec<EditList>,
+}
+
 /// Puts a take just recorded (`clip`, and the `markers` made in it) into
-/// every step to undo or redo, so going back never takes it out again.
+/// every step to undo or redo, so going back never takes it out again. In
+/// each it plays just before source time `place` does there, or last.
 /// `recorded_end`: where what was recorded here ended before it (see
 /// [`carry_blurs`](visor_core::project::carry_blurs)).
 fn add_take_to_steps(
@@ -123,10 +140,11 @@ fn add_take_to_steps(
     recorded_end: Micros,
     clip: visor_core::Range,
     markers: &[Marker],
+    place: Option<Micros>,
 ) {
     for step in steps {
         match step {
-            Step::Edit(edit) => edit.insert(clip, None),
+            Step::Edit(edit) => edit.insert(clip, place),
             Step::Markers(m) => {
                 m.extend(markers.iter().cloned());
                 m.sort_by_key(|m| m.at_us);
@@ -139,13 +157,24 @@ fn add_take_to_steps(
 
 /// Puts what was added at source time `at` (`part`, as [`take_addition`]
 /// gives it) into every step, so undoing them doesn't take it out: only
-/// undoing the addition does.
+/// undoing the addition does. In each it plays just before source time
+/// `place` does there, or last. Returns the edits as they were, for
+/// [`strip_from_steps`].
 ///
 /// [`take_addition`]: Project::take_addition
-fn add_to_steps(steps: &mut [Step], at: Micros, part: &Addition) {
+fn add_to_steps(
+    steps: &mut [Step],
+    at: Micros,
+    part: &Addition,
+    place: Option<Micros>,
+) -> Vec<EditList> {
+    let mut before = Vec::new();
     for step in steps {
         match step {
-            Step::Edit(edit) => edit.insert_edit(&part.edit, at, None),
+            Step::Edit(edit) => {
+                before.push(edit.clone());
+                edit.insert_edit(&part.edit, at, place);
+            }
             Step::Markers(m) => {
                 // As `Project::add` keeps one at the end before it.
                 for x in m.iter_mut().filter(|x| x.at_us >= at) {
@@ -165,15 +194,22 @@ fn add_to_steps(steps: &mut [Step], at: Micros, part: &Addition) {
             Step::Added(_) | Step::TakenOut(..) | Step::Voiceovers(_) => {}
         }
     }
+    before
 }
 
 /// Takes what was added from source time `at` on out of every step again,
-/// as undoing the addition takes it out of the recording.
-fn strip_from_steps(steps: &mut [Step], at: Micros) {
+/// as undoing the addition takes it out of the recording. `before`: their
+/// edits without it, as [`add_to_steps`] gave them.
+fn strip_from_steps(steps: &mut [Step], at: Micros, before: Vec<EditList>) {
+    let mut before = before.into_iter();
     for step in steps {
         match step {
             Step::Edit(edit) => {
-                edit.split_off(at);
+                // The steps below an addition don't change until it's
+                // undone, so there's one for each.
+                if let Some(before) = before.next() {
+                    *edit = before;
+                }
             }
             Step::Markers(m) => m.retain(|m| m.at_us < at),
             Step::Blurs(b) => b.retain(|b| b.start_us < at),
@@ -358,6 +394,7 @@ impl EditorWindow {
             ui.set_export_resolution(settings.export_resolution.clamp(0, 2));
             ui.set_export_denoise(settings.export_denoise);
             ui.set_export_normalize(settings.export_normalize);
+            ui.set_insert_at_playhead(settings.insert_at_playhead);
         }
         ui.set_has_audio(project.has_sound());
         ui.set_file_manager(platform::FILE_MANAGER.into());
@@ -446,8 +483,24 @@ impl EditorWindow {
             return;
         }
         self.control().pause();
+        let place = self.chosen_place();
         let _ = self.ui.hide();
-        app().record_more(self.dir.clone());
+        app().record_more(self.dir.clone(), place);
+    }
+
+    /// Where what's added or recorded more now goes, as the user chose: at
+    /// the playhead (just before this source time plays), or the end.
+    fn chosen_place(&self) -> Option<Micros> {
+        if !app().settings.borrow().insert_at_playhead {
+            return None;
+        }
+        let pos = self.player.borrow().position();
+        insert_place(&self.project.borrow().edit, pos, self.fps())
+    }
+
+    /// Shows whether that's at the playhead.
+    pub fn show_insert_at_playhead(&self, on: bool) {
+        self.ui.set_insert_at_playhead(on);
     }
 
     /// Hides the editor while an agent records more onto its recording.
@@ -457,9 +510,10 @@ impl EditorWindow {
     }
 
     /// Back from recording more: the recording, as saved with the take,
-    /// replaces the one shown, the take is the last clip, selected, with
-    /// the playhead at its start; what there was to undo still is.
-    pub fn take_added(&self) {
+    /// replaces the one shown, the take is a clip at `place` (as the
+    /// recorder put it), selected, with the playhead at its start; what
+    /// there was to undo still is.
+    pub fn take_added(&self, place: Option<Micros>) {
         let project = match Project::load(&self.dir) {
             Ok(p) => p,
             Err(e) => {
@@ -471,9 +525,9 @@ impl EditorWindow {
         let clip = project
             .edit
             .ranges()
-            .last()
+            .iter()
             .copied()
-            .filter(|r| r.0 >= old_duration);
+            .find(|r| r.0 >= old_duration);
         if let Some(clip) = clip {
             let markers: Vec<Marker> = {
                 let old = self.project.borrow();
@@ -499,8 +553,9 @@ impl EditorWindow {
                 self.redo.borrow_mut().clear();
             }
             let recorded_end = self.project.borrow().recorded_end();
-            add_take_to_steps(&mut self.undo.borrow_mut(), recorded_end, clip, &markers);
-            add_take_to_steps(&mut self.redo.borrow_mut(), recorded_end, clip, &markers);
+            for steps in [&self.undo, &self.redo] {
+                add_take_to_steps(&mut steps.borrow_mut(), recorded_end, clip, &markers, place);
+            }
         }
         *self.project.borrow_mut() = project;
         self.reload_media();
@@ -584,11 +639,13 @@ impl EditorWindow {
                 .ok()
                 .and_then(|i| e.recent.borrow().get(i).cloned());
             if let Some(dir) = dir {
-                let _ = e.add_videos(vec![dir], None);
+                let _ = e.add_videos(vec![dir], e.chosen_place(), None);
             }
         });
-        on!(on_add_files, |e| e.choose_files(false));
-        on!(on_add_recording, |e| e.choose_files(true));
+        on!(on_add_files, |e| e.choose_files_soon(false));
+        on!(on_add_recording, |e| e.choose_files_soon(true));
+        on!(on_insert_place_chosen, |_e, at_playhead| app()
+            .set_insert_at_playhead(at_playhead));
         {
             // A drop of several files comes as one event each: add them
             // together once they're in.
@@ -599,11 +656,13 @@ impl EditorWindow {
                     let first = dropped.borrow().is_empty();
                     dropped.borrow_mut().push(path.clone());
                     if first {
+                        // Where the playhead is now, if it's playing.
+                        let place = w.upgrade().and_then(|e| e.chosen_place());
                         let (w, dropped) = (w.clone(), dropped.clone());
                         Timer::single_shot(Duration::from_millis(100), move || {
                             let paths = std::mem::take(&mut *dropped.borrow_mut());
                             if let Some(e) = w.upgrade() {
-                                let _ = e.add_videos(paths, None);
+                                let _ = e.add_videos(paths, place, None);
                             }
                         });
                     }
@@ -1518,22 +1577,45 @@ impl EditorWindow {
                 self.save();
                 self.reload_keeping_place();
             }
-            Step::Added(at) => {
-                let part = self.project.borrow_mut().take_addition(at);
-                strip_from_steps(&mut self.undo.borrow_mut(), at);
-                self.redo.borrow_mut().push(Step::TakenOut(at, part));
+            Step::Added(Added {
+                at,
+                place,
+                before,
+                steps_before,
+            }) => {
+                let part = {
+                    let mut p = self.project.borrow_mut();
+                    let part = p.take_addition(at);
+                    // With the clip it cut whole again.
+                    p.edit = before;
+                    part
+                };
+                strip_from_steps(&mut self.undo.borrow_mut(), at, steps_before);
+                // What's being copied in to go inside it goes where it was.
+                if let Some(job) = self.adding.borrow_mut().as_mut()
+                    && job.place.is_some_and(|t| t >= at)
+                {
+                    job.place = place;
+                }
+                self.redo.borrow_mut().push(Step::TakenOut(at, place, part));
                 self.addition_changed();
             }
-            Step::TakenOut(at, part) => {
+            Step::TakenOut(at, place, part) => {
+                let before = self.project.borrow().edit.clone();
                 {
                     let mut p = self.project.borrow_mut();
                     if p.duration_us != at {
                         tracing::warn!("putting back an addition at {at}, not {}", p.duration_us);
                     }
-                    p.add(part.clone());
+                    p.add_at(part.clone(), place);
                 }
-                add_to_steps(&mut self.undo.borrow_mut(), at, &part);
-                self.undo.borrow_mut().push(Step::Added(at));
+                let steps_before = add_to_steps(&mut self.undo.borrow_mut(), at, &part, place);
+                self.undo.borrow_mut().push(Step::Added(Added {
+                    at,
+                    place,
+                    before,
+                    steps_before,
+                }));
                 self.addition_changed();
                 self.select_from(at);
             }
@@ -1589,11 +1671,18 @@ impl EditorWindow {
         self.control().seek(start);
     }
 
-    /// Adds Visor recordings (folders) and video files at the end: they're
-    /// copied in the background, then added as one step to undo. `reply`
+    /// Adds Visor recordings (folders) and video files, to play just before
+    /// source time `place` does (wherever that moment is once they're in),
+    /// or last: they're copied in the background, then added as one step
+    /// to undo. `reply`
     /// hears where each landed in source time, or why none was added.
     /// Refused at once (with why) while exporting, finding pauses or adding.
-    pub fn add_videos(&self, paths: Vec<PathBuf>, reply: Option<AddReply>) -> Result<(), String> {
+    pub fn add_videos(
+        &self,
+        paths: Vec<PathBuf>,
+        place: Option<Micros>,
+        reply: Option<AddReply>,
+    ) -> Result<(), String> {
         let refused = if paths.is_empty() {
             Some("Nothing to add.")
         } else if self.export.borrow().is_some() {
@@ -1612,6 +1701,7 @@ impl EditorWindow {
         let job = AddJob {
             cancel: Arc::new(AtomicBool::new(false)),
             progress: Arc::new(AtomicU32::new(0)),
+            place,
             result: Arc::new(Mutex::new(None)),
             reply,
         };
@@ -1671,7 +1761,7 @@ impl EditorWindow {
         let job = self.adding.borrow_mut().take().expect("job present");
         self.ui.set_adding(false);
         let outcome = match result {
-            Ok(prepared) => Ok(self.apply_addition(prepared)),
+            Ok(prepared) => Ok(self.apply_addition(prepared, job.place)),
             Err(e) => {
                 let why = format!("{e:#}");
                 tracing::warn!("adding failed: {why}");
@@ -1689,24 +1779,38 @@ impl EditorWindow {
 
     /// Adds what was copied in (for an agent, while the editor wasn't
     /// open), as one step to undo; returns where each starts.
-    pub fn add_prepared(&self, prepared: visor_media::import::Prepared) -> Vec<Micros> {
-        self.apply_addition(prepared)
+    pub fn add_prepared(
+        &self,
+        prepared: visor_media::import::Prepared,
+        place: Option<Micros>,
+    ) -> Vec<Micros> {
+        self.apply_addition(prepared, place)
     }
 
-    /// Adds what was copied in, as one step to undo; returns where each
-    /// starts in source time.
-    fn apply_addition(&self, prepared: visor_media::import::Prepared) -> Vec<Micros> {
-        let at = self.project.borrow().duration_us;
+    /// Adds what was copied in, to play just before source time `place`
+    /// does or last, as one step to undo; returns where each starts in
+    /// source time.
+    fn apply_addition(
+        &self,
+        prepared: visor_media::import::Prepared,
+        place: Option<Micros>,
+    ) -> Vec<Micros> {
+        let (at, before) = {
+            let p = self.project.borrow();
+            (p.duration_us, p.edit.clone())
+        };
         self.added_files
             .borrow_mut()
             .extend(prepared.files().map(String::from));
-        let starts = {
-            let mut p = self.project.borrow_mut();
-            prepared.additions.into_iter().map(|a| p.add(a)).collect()
-        };
+        let starts = self.project.borrow_mut().add_all(prepared.additions, place);
         let part = self.project.borrow().clone().take_addition(at);
-        add_to_steps(&mut self.undo.borrow_mut(), at, &part);
-        self.undo.borrow_mut().push(Step::Added(at));
+        let steps_before = add_to_steps(&mut self.undo.borrow_mut(), at, &part, place);
+        self.undo.borrow_mut().push(Step::Added(Added {
+            at,
+            place,
+            before,
+            steps_before,
+        }));
         self.redo.borrow_mut().clear();
         self.addition_changed();
         self.select_from(at);
@@ -1760,6 +1864,17 @@ impl EditorWindow {
         *self.recent.borrow_mut() = recent.into_iter().map(|(_, d)| d).collect();
     }
 
+    /// [`choose_files`](Self::choose_files) once the menu it was picked
+    /// from has closed.
+    fn choose_files_soon(&self, recordings: bool) {
+        let dir = self.dir.clone();
+        post(move |app| {
+            if let Some(editor) = app.editor_for(&dir) {
+                editor.choose_files(recordings);
+            }
+        });
+    }
+
     fn choose_files(&self, recordings: bool) {
         self.control().pause();
         let dialog = rfd::FileDialog::new();
@@ -1775,7 +1890,7 @@ impl EditorWindow {
                 .pick_files()
         };
         if let Some(paths) = picked {
-            let _ = self.add_videos(paths, None);
+            let _ = self.add_videos(paths, self.chosen_place(), None);
         }
     }
 
@@ -2900,6 +3015,34 @@ fn voiceover_plays(
     found
 }
 
+/// Where new clips go with the playhead at source time `pos`: just before
+/// the source time given plays, or last. At the nearest frame (`fps`), as
+/// cutting a clip there does, and within half a frame of a clip's edge
+/// between the clips, so nothing shorter is left. In a removed part it's
+/// where playing goes on, and where playing would start over, the end.
+fn insert_place(edit: &EditList, pos: Micros, fps: f64) -> Option<Micros> {
+    /// As `Player::play` takes the playhead to be at the end.
+    const AT_END: Micros = 50_000;
+    let t = edit.plays_from(pos)?;
+    let i = edit.clip_at(t)?;
+    let clip = edit.ranges()[i];
+    let next = edit.ranges().get(i + 1).map(|r| r.0);
+    let half = (500_000.0 / fps) as Micros;
+    let end = if next.is_none() {
+        half.max(AT_END)
+    } else {
+        half
+    };
+    let frame = ((t as f64 * fps / 1e6).round() * 1e6 / fps).round() as Micros;
+    if t - clip.0 < half || frame < clip.0 + half {
+        Some(clip.0)
+    } else if clip.1 - t <= end || clip.1 <= frame + end {
+        next
+    } else {
+        Some(frame)
+    }
+}
+
 /// `t` if the edit keeps it, else the closest kept frame before it (the
 /// playhead rests just past the last kept frame after playing to the end),
 /// else the first kept frame.
@@ -3075,7 +3218,7 @@ mod tests {
             height: 0.5,
         };
         steps[2] = Step::Blurs(vec![blur(0, 20), blur(2, 6)]);
-        add_take_to_steps(&mut steps, 20, Range(20, 25), &[marker(22)]);
+        add_take_to_steps(&mut steps, 20, Range(20, 25), &[marker(22)], None);
         // A blur lasting to the end goes on over the take.
         let Step::Blurs(b) = &steps[2] else { panic!() };
         assert_eq!(
@@ -3114,7 +3257,7 @@ mod tests {
                 Step::Edit(EditList::full(20)),
                 Step::Markers(vec![marker(3), marker(19)]),
                 Step::Blurs(vec![blur(0, 20)]),
-                Step::Added(10),
+                Step::Added(Added::default()),
                 Step::Edit(cut.clone()),
             ]
         };
@@ -3129,7 +3272,7 @@ mod tests {
             size: None,
         };
         let mut steps = before();
-        add_to_steps(&mut steps, 20, &part);
+        let were = add_to_steps(&mut steps, 20, &part, None);
         let Step::Edit(e) = &steps[0] else { panic!() };
         assert_eq!(e.ranges(), [Range(0, 20), Range(22, 30)]);
         let Step::Markers(m) = &steps[1] else {
@@ -3147,21 +3290,109 @@ mod tests {
 
         // A marker right at the end stays when the addition is undone.
         let mut end = vec![Step::Markers(vec![marker(20)])];
-        add_to_steps(&mut end, 20, &part);
-        strip_from_steps(&mut end, 20);
+        let none = add_to_steps(&mut end, 20, &part, None);
+        strip_from_steps(&mut end, 20, none);
         let Step::Markers(m) = &end[0] else { panic!() };
         assert_eq!(m.iter().map(|m| m.at_us).collect::<Vec<_>>(), [19]);
 
-        strip_from_steps(&mut steps, 20);
+        strip_from_steps(&mut steps, 20, were);
         for (a, b) in steps.iter().zip(before()) {
             match (a, b) {
                 (Step::Edit(x), Step::Edit(y)) => assert_eq!(*x, y),
                 (Step::Markers(x), Step::Markers(y)) => assert_eq!(*x, y),
                 (Step::Blurs(x), Step::Blurs(y)) => assert_eq!(*x, y),
-                (Step::Added(x), Step::Added(y)) => assert_eq!(*x, y),
+                (Step::Added(_), Step::Added(_)) => {}
                 _ => panic!("steps changed kind"),
             }
         }
+    }
+
+    #[test]
+    fn what_goes_in_at_a_place_goes_there_in_every_step() {
+        // From the last step back: cut in two at 10 by the user, 8–12
+        // removed, as recorded.
+        let mut split = EditList::full(20);
+        split.split(10);
+        let mut gone = EditList::full(20);
+        gone.cut(8, 12);
+        let before = || {
+            vec![
+                Step::Edit(EditList::full(20)),
+                Step::Edit(gone.clone()),
+                Step::Edit(split.clone()),
+            ]
+        };
+        let edits = |steps: &[Step]| -> Vec<EditList> {
+            steps
+                .iter()
+                .map(|s| match s {
+                    Step::Edit(e) => e.clone(),
+                    _ => panic!(),
+                })
+                .collect()
+        };
+        let new = Range(20, 25);
+        let expected = [
+            vec![Range(0, 10), new, Range(10, 20)],
+            vec![Range(0, 8), new, Range(12, 20)],
+            vec![Range(0, 10), new, Range(10, 20)],
+        ];
+        let shown = |steps: &[Step]| -> Vec<Vec<Range>> {
+            edits(steps).iter().map(|e| e.ranges().to_vec()).collect()
+        };
+
+        let mut steps = before();
+        add_take_to_steps(&mut steps, 20, new, &[], Some(10));
+        assert_eq!(shown(&steps), expected);
+
+        let part = Addition {
+            duration_us: 5,
+            pieces: Vec::new(),
+            edit: EditList::full(5),
+            markers: Vec::new(),
+            blurs: Vec::new(),
+            size: None,
+        };
+        let mut steps = before();
+        let were = add_to_steps(&mut steps, 20, &part, Some(10));
+        assert_eq!(shown(&steps), expected);
+        // Out again: the clip it cut is whole, the one the user cut isn't.
+        strip_from_steps(&mut steps, 20, were);
+        assert_eq!(edits(&steps), edits(&before()));
+    }
+
+    #[test]
+    fn the_playhead_is_a_place_between_frames_and_clips() {
+        const F: Micros = 100_000; // 10 fps
+        let place = |e: &EditList, pos| insert_place(e, pos, 10.0);
+        // Plays 2–4 s, then 0–1 s; 1–2 s is removed.
+        let mut e = EditList::full(40 * F);
+        e.cut(10 * F, 20 * F);
+        e.move_clip(1, 0);
+        // At the nearest frame, as cutting there does.
+        assert_eq!(place(&e, 25 * F), Some(25 * F));
+        assert_eq!(place(&e, 25 * F + 60_000), Some(26 * F));
+        // Within half a frame of a clip's edge, that edge.
+        assert_eq!(place(&e, 20 * F), Some(20 * F));
+        assert_eq!(place(&e, 20 * F + 40_000), Some(20 * F));
+        assert_eq!(place(&e, 40 * F - 1), Some(0));
+        // At the end of the video, where playing stops: last.
+        assert_eq!(place(&e, 10 * F - 1), None);
+        assert_eq!(place(&e, 10 * F - 50_000), None);
+        // A preview in what's removed: where playing goes on.
+        assert_eq!(place(&e, 15 * F), Some(20 * F));
+        assert_eq!(place(&e, 40 * F), None);
+
+        // Clips that start and end between frames leave no sliver.
+        let e = {
+            let mut e = EditList::full(40 * F);
+            e.split(10 * F + 30_000);
+            e
+        };
+        assert_eq!(place(&e, 10 * F + 29_999), Some(10 * F + 30_000));
+        assert_eq!(place(&e, 10 * F + 30_000), Some(10 * F + 30_000));
+        assert_eq!(place(&e, 10 * F + 85_000), Some(11 * F));
+        assert_eq!(place(&EditList::full(0), 0), None);
     }
 
     #[test]

@@ -473,6 +473,12 @@ impl App {
                 ),
             );
         }
+        // Where it goes there: last, unless said, whatever the user's
+        // choice in the editor.
+        let place = match self.agent_take_place(args, more.as_deref()) {
+            Ok(place) => place,
+            Err(e) => return send(reply, Err(e)),
+        };
         // A new recording, not more of one the user was about to record
         // more onto from the panel.
         let pending = self.more.borrow_mut().take();
@@ -519,6 +525,7 @@ impl App {
                 editor.hide_for_take();
             }
             *self.more.borrow_mut() = Some(dir);
+            self.more_place.set(place);
         }
         let name: Option<String> = arg(args, "name")
             .and_then(Value::as_str)
@@ -536,6 +543,25 @@ impl App {
             agent.start = Some((reply, guard));
         }
         self.record_when_ready(None);
+    }
+
+    /// Where a start command's `before_seconds` puts what's recorded onto
+    /// the recording in `more`.
+    fn agent_take_place(
+        &self,
+        args: &Value,
+        more: Option<&Path>,
+    ) -> Result<Option<Micros>, String> {
+        let before = opt_time(args, "before_seconds")?;
+        if before.is_none() {
+            return Ok(None);
+        }
+        let dir = more.ok_or(
+            "before_seconds places what's recorded onto a stopped recording: \
+             say which with folder.",
+        )?;
+        let (_, project) = self.agent_project(dir)?;
+        agent_edits::place_before(&project, before)
     }
 
     /// Answers an agent waiting for a start: it is recording, or why not.
@@ -1467,8 +1493,8 @@ impl App {
         json!({"folder": root.display().to_string(), "recordings": recordings})
     }
 
-    /// Adds video files or other recordings at the end of a recording:
-    /// through its editor when open (the user can undo it), else copied in
+    /// Adds video files or other recordings to a recording, at its end or
+    /// before the clip at `before_seconds`: through its editor when open (the user can undo it), else copied in
     /// off the UI thread and saved.
     fn agent_add(&self, args: &Value, reply: Reply) {
         let request = self.agent_recording(args).and_then(|dir| {
@@ -1499,9 +1525,10 @@ impl App {
                     .into());
             }
             let (editor, project) = self.agent_project(&dir)?;
-            Ok((dir, paths, editor, project))
+            let place = agent_edits::place_before(&project, opt_time(args, "before_seconds")?)?;
+            Ok((dir, paths, place, editor, project))
         });
-        let (dir, paths, editor, project) = match request {
+        let (dir, paths, place, editor, project) = match request {
             Ok(request) => request,
             Err(e) => return send(reply, Err(e)),
         };
@@ -1513,7 +1540,7 @@ impl App {
                     result.map(|(project, starts)| added_json(&d, &project, &starts, true)),
                 );
             });
-            if let Err(e) = editor.add_videos(paths, Some(answer)) {
+            if let Err(e) = editor.add_videos(paths, place, Some(answer)) {
                 send(reply, Err(e));
             }
             return;
@@ -1528,7 +1555,7 @@ impl App {
                 )?;
                 Ok(p)
             });
-            post(move |app| app.agent_added(dir, prepared, reply));
+            post(move |app| app.agent_added(dir, prepared, place, reply));
         });
     }
 
@@ -1605,9 +1632,10 @@ impl App {
         &self,
         dir: PathBuf,
         prepared: anyhow::Result<visor_media::import::Prepared>,
+        place: Option<Micros>,
         reply: Reply,
     ) {
-        let mut result = self.add_copied(&dir, prepared);
+        let mut result = self.add_copied(&dir, prepared, place);
         // Only then: a rename held while it copied may move the folder.
         if let (Ok(v), Some(to)) = (&mut result, self.copy_finished(&dir)) {
             agent_edits::moved(v, &dir, &to);
@@ -1619,6 +1647,7 @@ impl App {
         &self,
         dir: &Path,
         prepared: anyhow::Result<visor_media::import::Prepared>,
+        place: Option<Micros>,
     ) -> Result<Value, String> {
         let dir = dir.to_path_buf();
         let prepared = prepared.map_err(|e| format!("Couldn't add it: {e:#}"))?;
@@ -1651,7 +1680,7 @@ impl App {
                         .into(),
                 );
             }
-            let starts = editor.add_prepared(prepared);
+            let starts = editor.add_prepared(prepared, place);
             return Ok(added_json(&dir, &editor.project(), &starts, true));
         }
         let mut project = match visor_core::Project::load(&dir) {
@@ -1661,12 +1690,7 @@ impl App {
                 return Err(e.to_string());
             }
         };
-        let starts: Vec<Micros> = prepared
-            .additions
-            .iter()
-            .cloned()
-            .map(|a| project.add(a))
-            .collect();
+        let starts = project.add_all(prepared.additions.iter().cloned(), place);
         if let Err(e) = project.save(&dir) {
             remove_copies(&prepared);
             return Err(format!("Couldn't save the recording: {e}"));
