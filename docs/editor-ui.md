@@ -62,7 +62,12 @@ part shows, and clips the rest.
 - blur bands (`BlurBand`, one per part of a blur that plays) and the picked
   blur's edges, marker flags and the thumbnail mark, placed by
   `Layout::display`; ruler ticks are times in the video, placed where they
-  play.
+  play;
+- the voiceovers' lane, under the clips while the recording has voiceovers.
+  The timeline is taller by its height, so the clips keep theirs. Its bars
+  (`voice_bars`) are described in [voiceover.md](voiceover.md). `track.clips`
+  is the height of the clips alone; the selection, markers and playhead span
+  the lane too.
 
 **Shortcuts.** Space play/pause, ← → step (into the next or previous clip at
 a clip's end), I / O selection, ⌫ delete the selection, T trim, C or ⌘B cut
@@ -77,6 +82,13 @@ space.
 
 ## Invariants
 
+- What's drawn on a clip belongs to one clip (its index), so that it can
+  follow `shift` while a clip is dragged: something that goes on across two
+  clips is two rows, one for each.
+- A picked voiceover is the only thing picked. Otherwise ⌫ or ← → would act on
+  a selection or an edge right after a click on a voiceover's bar.
+  `pick-voiceover` lets go of the selection, edges and blur, and picking one
+  of those lets go of it (`changed` callbacks).
 - The player's position is always source time. Convert at the boundary:
   `timeline_pos` to show it, `source_at` for a click.
 - An edit change clears the selection (`set_edit`): its fractions refer to the

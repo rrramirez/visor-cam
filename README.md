@@ -87,7 +87,8 @@ Electron) and FFmpeg. See [DESIGN.md](DESIGN.md) for the architecture.
      The voice plays over the video, whose own sound drops to the
      voiceover's *Clip sound* level (25% to start) under it, and your camera
      shows in the bubble there. A voiceover moves with the clips it covers;
-     the Voiceovers section lists them to jump to or delete.
+     a lane under the clips shows where each plays (click one to go there),
+     and the Voiceovers section lists them to jump to or delete.
    - *Remove pauses* finds every stretch of 2 seconds or more where the screen
      stays still and nothing is heard, and removes them all in one step. It
      leaves a moment around what happens, and ignores a spinner or a clock
