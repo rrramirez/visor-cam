@@ -204,7 +204,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "add_video",
-            "description": "Adds video files (MP4, MOV, M4V, MKV or WebM) or other Visor recordings (their folders) at the end of a stopped recording, in the order given, as clips the user can move. A Visor recording comes as it was edited, with its markers and blurs. The files are copied into the recording. If it's open in Visor's editor the change shows there and the user can undo it. Returns where each landed, in recorded seconds, and the clips kept.",
+            "description": "Adds video files (MP4, MOV, M4V, MKV or WebM) or other Visor recordings (their folders) at the end of a stopped recording, in the order given, as clips the user can move. A Visor recording comes as it was edited, with its markers, blurs and voiceovers. The files are copied into the recording. If it's open in Visor's editor the change shows there and the user can undo it. Returns where each landed, in recorded seconds, and the clips kept.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

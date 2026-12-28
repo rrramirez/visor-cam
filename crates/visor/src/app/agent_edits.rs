@@ -807,6 +807,25 @@ mod tests {
         assert_eq!(v["voiceovers"][0]["voice"], true);
         assert_eq!(v["voiceovers"][0]["camera"], false);
         assert_eq!(v["voiceovers"][0]["clip_sound"], 0.25);
+        // Those of a recording added to it are listed after its own.
+        let end = p.duration_us;
+        let mut added = p.clone();
+        added.add(visor_core::Addition {
+            duration_us: 5 * S,
+            pieces: Vec::new(),
+            edit: visor_core::EditList::full(5 * S),
+            markers: Vec::new(),
+            blurs: Vec::new(),
+            voiceovers: vec![vo(1, 2)],
+            size: None,
+        });
+        let v = recording_json(&added, "/tmp/Demo", &[], false);
+        let from = (end / S) as f64;
+        assert_eq!(v["voiceovers"][2]["number"], 3);
+        assert_eq!(
+            v["voiceovers"][2]["pieces"],
+            json!([[from + 1.0, from + 2.0]])
+        );
         let left = delete_voiceover(&p, 1).unwrap();
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].pieces[0].start_us, 14 * S);
