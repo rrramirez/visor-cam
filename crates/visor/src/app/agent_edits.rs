@@ -18,12 +18,16 @@ fn at(us: Micros) -> String {
     format!("{} s", secs(us))
 }
 
+/// Whether agents are told both times as the same one (see [`secs`]).
+fn same_ms(a: Micros, b: Micros) -> bool {
+    (a + 500) / 1_000 == (b + 500) / 1_000
+}
+
 /// The clip an agent means by `t`: the one starting there, to the
 /// millisecond agents are told times in (rounded, a start can fall just
 /// before its clip), or the one playing then.
 fn clip_at(edit: &EditList, t: Micros) -> Option<usize> {
-    let ms = |us: Micros| (us + 500) / 1_000;
-    let starting = edit.ranges().iter().position(|r| ms(r.0) == ms(t));
+    let starting = edit.ranges().iter().position(|r| same_ms(r.0, t));
     starting.or_else(|| edit.clip_at(t))
 }
 
@@ -32,7 +36,7 @@ pub fn split(p: &Project, t: Micros) -> Result<EditList, String> {
     let mut edit = p.edit.clone();
     let clip = clip_at(&p.edit, t)
         .ok_or_else(|| format!("No clip plays at {}: it's removed or past the end.", at(t)))?;
-    if p.edit.ranges()[clip].0 >= t || !edit.split(t) {
+    if same_ms(p.edit.ranges()[clip].0, t) || !edit.split(t) {
         return Err(format!("{} is already where a clip starts.", at(t)));
     }
     Ok(edit)
@@ -631,6 +635,13 @@ mod tests {
         assert_eq!(moved.ranges(), [Range(start, 20 * S), Range(0, start)]);
         let e = split(&p, reported).unwrap_err();
         assert!(e.contains("already"), "{e}");
+
+        // Rounded up, the start is told as just after it: no sliver is cut.
+        let mut up = Project::new("Demo", "", 20 * S);
+        assert!(up.edit.split(8_122_600));
+        let e = split(&up, reported).unwrap_err();
+        assert!(e.contains("already"), "{e}");
+        assert_eq!(place_before(&up, Some(reported)), Ok(Some(8_122_600)));
 
         // Also when what's before it was removed.
         p.edit = remove_ranges(&p, &[(5 * S, start)], 0).unwrap();
