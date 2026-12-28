@@ -21,6 +21,9 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+# Sparkle orders versions by CFBundleVersion, and takes 0.10.0-rc.1, 0.10.0-rc.2
+# and 0.10.0 for the same version; 0.10.0rc1 < 0.10.0rc2 < 0.10.0 it gets right.
+build_version="${version/-rc./rc}"
 bundle_id="com.rrramirez.visor"
 dist="$root/dist"
 app="$dist/Visor.app"
@@ -50,7 +53,7 @@ echo "==> Assembling $app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
 cp "$CARGO_TARGET_DIR/release/visor" "$app/Contents/MacOS/visor"
-sed "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
+sed -e "s/@VERSION@/$version/g" -e "s/@BUILD_VERSION@/$build_version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
 cp LICENSE "$app/Contents/Resources/LICENSE" 2>/dev/null || true
 
 echo "==> Rendering icon"
