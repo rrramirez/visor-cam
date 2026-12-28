@@ -33,6 +33,8 @@ use crate::{
 };
 
 mod agent;
+mod agent_edits;
+mod recordings;
 
 /// Work waiting for startup to finish (see `App::when_ready`).
 type Deferred = Box<dyn FnOnce(&App)>;
@@ -77,6 +79,8 @@ pub struct App {
     session: RefCell<Session>,
     editors: RefCell<Vec<Rc<EditorWindow>>>,
     prefs: RefCell<Option<Preferences>>,
+    /// The Recordings window, once opened.
+    library: RefCell<Option<Rc<crate::library::LibraryWindow>>>,
     area_window: RefCell<Option<AreaSelector>>,
     /// Border around the display chosen in the panel, with several displays.
     screen_highlight: RefCell<Option<Highlight>>,
@@ -101,6 +105,11 @@ pub struct App {
     /// nor swept for what an unfinished addition left, as the copy writes
     /// to the folder.
     copies: RefCell<Vec<PathBuf>>,
+    /// Files agents' background exports are writing.
+    agent_exports: RefCell<Vec<PathBuf>>,
+    /// Folders whose rename (on their editor closing, its jobs done) waits
+    /// for a copy or export into them; `copy_finished` makes it.
+    held_renames: RefCell<Vec<PathBuf>>,
     /// Startup is done (see `when_ready`); until then, what to run after.
     ready: std::cell::Cell<bool>,
     deferred: RefCell<Vec<Deferred>>,
@@ -193,6 +202,7 @@ impl App {
             session: RefCell::default(),
             editors: RefCell::default(),
             prefs: RefCell::default(),
+            library: RefCell::default(),
             area_window: RefCell::default(),
             screen_highlight: RefCell::default(),
             next_start_id: std::cell::Cell::new(1),
@@ -203,6 +213,8 @@ impl App {
             more: RefCell::default(),
             more_cancelled: RefCell::default(),
             copies: RefCell::default(),
+            agent_exports: RefCell::default(),
+            held_renames: RefCell::default(),
             ready: std::cell::Cell::new(false),
             deferred: RefCell::default(),
         });
@@ -387,10 +399,12 @@ impl App {
     fn on_tray(&self, action: Action) {
         match action {
             Action::NewRecording => self.open_panel(),
+            Action::NewFromVideo => self.new_from_video(),
             Action::TogglePause => self.toggle_pause(),
             Action::StopRecording => self.stop_recording(false),
             Action::OpenRecent(dir) => self.open_editor(dir),
             Action::OpenFolder => platform::open_folder(&self.settings.borrow().save_dir),
+            Action::Library => self.open_library(),
             Action::Preferences => self.open_preferences(),
             Action::Support => platform::open_url(SUPPORT_URL),
             Action::CheckForUpdates => {
@@ -424,6 +438,9 @@ impl App {
     }
 
     fn refresh_tray(&self) {
+        // Whatever changed the menu's recent recordings may change the
+        // Recordings window too.
+        self.library_changed();
         let recent = self.recent();
         let (recording, paused) = match &*self.session.borrow() {
             Session::Recording { recorder, .. } => (true, recorder.is_paused()),
@@ -694,7 +711,8 @@ impl App {
         ui.on_mic_changed(|i| app().choose_mic(i as usize));
         ui.on_start(|| app().start_recording());
         ui.on_open_preferences(|| app().open_preferences());
-        ui.on_open_folder(|| platform::open_folder(&app().settings.borrow().save_dir));
+        ui.on_open_folder(|| app().open_library());
+        ui.on_start_from_video(|| app().new_from_video());
         ui.on_open_permission_settings(|| {
             #[cfg(target_os = "macos")]
             {
@@ -1880,7 +1898,7 @@ impl App {
     /// when some of it is gone (or it never saved that). Its editor is
     /// hidden meanwhile, and comes back with the take as its last clip.
     pub fn record_more(&self, dir: PathBuf) {
-        let dir = dir.canonicalize().unwrap_or(dir);
+        let dir = visor_core::project::real_path(&dir).unwrap_or(dir);
         let busy = !matches!(*self.session.borrow(), Session::Idle)
             || self.pending_start.borrow().is_some()
             || self.more_cancelled.borrow().as_ref() == Some(&dir);
@@ -1915,7 +1933,7 @@ impl App {
     fn show_editor(&self, dir: PathBuf, name_first: bool) {
         // One path per folder, however it was reached (symlinks, /var vs
         // /private/var), so a recording never has two editors.
-        let dir = dir.canonicalize().unwrap_or(dir);
+        let dir = visor_core::project::real_path(&dir).unwrap_or(dir);
         // Not while recording more onto it, or putting it back after a
         // cancelled take: its editor is waiting for that.
         if self.more.borrow().as_ref() == Some(&dir)
@@ -1932,6 +1950,8 @@ impl App {
             Ok(editor) => {
                 self.editors.borrow_mut().push(editor);
                 self.update_dock();
+                // It's Open there now.
+                self.library_changed();
                 platform::activate();
             }
             Err(e) => {
@@ -1952,14 +1972,28 @@ impl App {
         // a cancelled export or a thumbnail being saved may still write to
         // the old path, and on Windows the player's files stay open for a
         // moment.
+        // Until its jobs are done (a thumbnail being saved…), the folder is
+        // held as a copy, so a voiceover's files aren't tidied from under
+        // them.
+        self.copy_started(dir);
         let (dir, root) = (dir.to_path_buf(), self.settings.borrow().save_dir.clone());
         std::thread::spawn(move || {
             let deadline = std::time::Instant::now() + Duration::from_secs(60);
             while jobs.running() {
                 if std::time::Instant::now() > deadline {
+                    let d = dir.clone();
+                    post(move |app| {
+                        app.copy_finished(&d);
+                    });
                     return tracing::warn!("not renaming {}: still busy", dir.display());
                 }
                 std::thread::sleep(Duration::from_millis(100));
+            }
+            {
+                let d = dir.clone();
+                post(move |app| {
+                    app.copy_finished(&d);
+                });
             }
             for attempt in 1..=10 {
                 let (tx, rx) = crossbeam_channel::bounded(1);
@@ -1985,12 +2019,18 @@ impl App {
             return false;
         }
         if self.copying(dir) {
+            // copy_finished renames it once that's done.
+            if !self.held_renames.borrow().iter().any(|d| d == dir) {
+                self.held_renames.borrow_mut().push(dir.to_path_buf());
+            }
             tracing::info!(
-                "not renaming {}: videos are being added to it",
+                "not renaming {} yet: something is being written into it",
                 dir.display()
             );
             return false;
         }
+        // Its editor's jobs are done and nothing else reads it.
+        self.tidy_voiceovers(dir);
         match visor_core::project::rename_to_title(dir, root) {
             Ok(Some(to)) => {
                 tracing::info!("renamed {} to {}", dir.display(), to.display());
@@ -2007,8 +2047,9 @@ impl App {
         }
     }
 
-    fn update_dock(&self) {
+    pub(crate) fn update_dock(&self) {
         let regular = !self.editors.borrow().is_empty()
+            || self.library_visible()
             || self
                 .prefs
                 .borrow()

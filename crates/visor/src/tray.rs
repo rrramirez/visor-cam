@@ -9,10 +9,12 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 #[derive(Debug, Clone)]
 pub enum Action {
     NewRecording,
+    NewFromVideo,
     TogglePause,
     StopRecording,
     OpenRecent(PathBuf),
     OpenFolder,
+    Library,
     Preferences,
     Support,
     CheckForUpdates,
@@ -31,9 +33,11 @@ pub struct Tray {
 }
 
 const ID_NEW: &str = "new";
+const ID_FROM_VIDEO: &str = "from-video";
 const ID_PAUSE: &str = "pause";
 const ID_STOP: &str = "stop";
 const ID_FOLDER: &str = "folder";
+const ID_LIBRARY: &str = "library";
 const ID_PREFS: &str = "prefs";
 const ID_UPDATES: &str = "updates";
 const ID_SUPPORT: &str = "support";
@@ -49,9 +53,11 @@ impl Tray {
         let menu = Menu::new();
         menu.append_items(&[
             &new,
+            &MenuItem::with_id(ID_FROM_VIDEO, "New from Video…", true, None),
             &pause,
             &stop,
             &PredefinedMenuItem::separator(),
+            &MenuItem::with_id(ID_LIBRARY, "Recordings…", true, None),
             &recent_menu,
             &MenuItem::with_id(ID_FOLDER, "Open Recordings Folder", true, None),
             &PredefinedMenuItem::separator(),
@@ -97,9 +103,11 @@ impl Tray {
     pub fn action(&self, event: &MenuEvent) -> Option<Action> {
         Some(match event.id().as_ref() {
             ID_NEW => Action::NewRecording,
+            ID_FROM_VIDEO => Action::NewFromVideo,
             ID_PAUSE => Action::TogglePause,
             ID_STOP => Action::StopRecording,
             ID_FOLDER => Action::OpenFolder,
+            ID_LIBRARY => Action::Library,
             ID_PREFS => Action::Preferences,
             ID_UPDATES => Action::CheckForUpdates,
             ID_SUPPORT => Action::Support,

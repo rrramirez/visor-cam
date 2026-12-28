@@ -77,8 +77,17 @@ Electron) and FFmpeg. See [DESIGN.md](DESIGN.md) for the architecture.
    - **Add video**: *Add video…* adds another Visor recording (from the
      recent ones, or any folder) or video files (MP4, MOV, M4V, MKV, WebM)
      at the end, as clips; or drop them on the editor. A recording comes as
-     you edited it, with its markers and blurs. They're copied in, and
-     **⌘Z** takes them out again.
+     you edited it, with its markers and blurs (not its voiceovers). They're copied in, and
+     **⌘Z** takes them out again. To start a recording from video files
+     instead, use *New from Video…* in the menu bar or "or start from a
+     video…" in the recorder.
+   - **Voiceover**: *Record voiceover…* records your voice and/or camera
+     while the selection (or from the playhead to the end) plays without
+     its sound, after a countdown; Stop when done, Esc to throw it away.
+     The voice plays over the video, whose own sound drops to the
+     voiceover's *Clip sound* level (25% to start) under it, and your camera
+     shows in the bubble there. A voiceover moves with the clips it covers;
+     the Voiceovers section lists them to jump to or delete.
    - *Remove pauses* finds every stretch of 2 seconds or more where the screen
      stays still and nothing is heard, and removes them all in one step. It
      leaves a moment around what happens, and ignores a spinner or a clock
@@ -101,7 +110,16 @@ in Preferences) as separate tracks plus `project.json`, so edits are
 non-destructive and you can always re-export. Once you name a recording, its
 folder takes that name.
 
+**Recordings window:** the recorder panel's folder button, or *Recordings…* in
+the menu bar, shows all your recordings with a thumbnail, date and length,
+newest first. Double-click one (or press Return) to open it in the editor;
+click the name of the selected one to rename it; select several (⌘-click,
+⇧-click) and press ⌫ to move them to the Trash. A card's menu also shows it in
+Finder or shows its exports. Recordings being recorded or open in an editor
+say so, and can't be moved to the Trash.
+
 Command line: `visor --edit <recording folder>` opens a recording;
+`visor --library` opens the Recordings window;
 `visor --record [--stop-after SECONDS]` starts recording with the saved
 preferences as soon as the saved camera is ready, optionally stopping after
 that many seconds of recorded time.
@@ -111,7 +129,9 @@ that many seconds of recorded time.
 Agents such as Claude Code, Claude Desktop or Cursor can record a demo for
 you: name the recording, start it, mark each step, pause while they set
 something up or retry a step, stop, look at what was recorded, and remove what
-went wrong before handing it to you in the editor. Turn on **Let AI agents control recording** in Preferences (it's off
+went wrong. They can also finish it off as you would in the editor: rearrange
+clips, name the chapters, blur what's private, set the speed, the camera
+bubble and the thumbnail, and export it, before handing it to you. Turn on **Let AI agents control recording** in Preferences (it's off
 until you do). Recordings an agent starts say *Agent* on the control bar,
 and your own controls and shortcuts keep working.
 
@@ -127,6 +147,7 @@ settings. Agents that run shell commands can use the command line instead:
 
 ```sh
 visor sources                                # what can be recorded
+visor list                                   # recordings, newest first
 visor start --window "Safari" --name "Safari tour"  # returns once recording
 visor mark "Step 2: open settings"           # shown on the editor's timeline
 visor pause; visor resume
@@ -135,10 +156,20 @@ visor stop --open-editor                     # ...and opens it for you to edit
 visor discard
 visor start --folder "$FOLDER"               # record more onto a stopped recording
 visor add intro.mp4 ~/Movies/Visor/Outro     # add videos or recordings at its end
+visor import phone.mov --name "App tour"     # start a recording from video files
+visor voiceover delete 1                     # delete a voiceover (as info lists them)
 visor remove 12 19.5                         # remove 0:12–0:19.5 (recorded time)
+visor remove 3 4 12 19.5                     # ...or several stretches, as one step
 visor trim 2 1:05                            # keep only 0:02–1:05
 visor restore                                # bring everything back, in recorded order
 visor open                                   # open it in the editor
+visor info                                   # clips, markers, blurs, exports…
+visor split 30; visor move 30 --before 0     # clips
+visor bring-back 13                          # put back what's removed at 0:13
+visor marker add 42 "Step 3: share"          # markers on a stopped recording
+visor blur add 0.6 0.05 0.35 0.1 --from 5 --to 20   # hide an area (fractions)
+visor set --name "Tour" --speed 1.25 --bubble off
+visor export --format mp4 --size 1080p       # waits until it's written
 visor frame 15                               # save the frame at 0:15 as a JPEG
 visor dead-time                              # where nothing happens, to remove
 visor help                                   # every option
@@ -146,7 +177,8 @@ visor help                                   # every option
 
 Edits apply to the recording the agent last stopped (or `--folder`), in
 recorded time, so they line up with marker times. If the recording is open
-in the editor, what an agent removes shows there and **⌘Z** undoes it. Either way
+in the editor, an agent's change shows there: **⌘Z** undoes its cuts, clip
+moves, markers and blurs, and its export runs there, where you can cancel it. Either way
 Visor starts in the background if it isn't running. Replies are
 JSON. Commands reach Visor through a local port that only your user account
 can use (its token is in your settings folder).
