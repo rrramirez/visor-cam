@@ -316,7 +316,7 @@ fn voiceover(
             })
             .collect(),
         voice: Some(voice),
-        camera: camera.then(|| visor_core::Track {
+        camera: camera.then_some(visor_core::Track {
             file: cam,
             width: Some(320),
             height: Some(240),
