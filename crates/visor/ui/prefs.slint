@@ -17,7 +17,7 @@ component Field inherits HorizontalLayout {
 export component Preferences inherits Window {
     title: "Visor Preferences";
     width: 520px;
-    height: 600px;
+    height: root.updates-available ? 700px : 600px;
     background: Theme.bg;
     default-font-size: Theme.font;
 
@@ -33,6 +33,9 @@ export component Preferences inherits Window {
     in-out property <bool> agent-control;
     // How to start Visor's MCP server, for agents' settings.
     in property <string> mcp-command;
+    // Whether this Visor updates itself.
+    in property <bool> updates-available;
+    in-out property <bool> release-candidates;
     in property <string> version;
     callback choose-folder();
     callback changed();
@@ -136,6 +139,25 @@ export component Preferences inherits Window {
                 model: ["MP4 (H.264)", "WebM (VP9)", "WebM (AV1)", "GIF"];
                 current-index <=> root.export-format;
                 selected => { root.changed(); }
+            }
+        }
+
+        if root.updates-available: SectionLabel { text: "UPDATES"; }
+        if root.updates-available: Field {
+            label: "Early versions";
+            VerticalLayout {
+                spacing: 4px;
+                Switch {
+                    text: "Get release candidates";
+                    checked <=> root.release-candidates;
+                    toggled => { root.changed(); }
+                }
+                Text {
+                    text: "Try the next version before it's finished. It may have bugs. You get the finished version too, when it's out.";
+                    color: Theme.faint;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
             }
         }
 

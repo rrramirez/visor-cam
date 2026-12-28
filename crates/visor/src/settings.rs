@@ -16,6 +16,9 @@ pub struct Settings {
     /// Lets AI agents control recording (see `app::agent`). Off until the
     /// user turns it on: any program they run could then record the screen.
     pub agent_control: bool,
+    /// Whether updates include release candidates. `None` until the user, or
+    /// running a release candidate, chooses (see `settle_release_candidates`).
+    pub release_candidates: Option<bool>,
     /// Index into the editor's export format list (0 MP4, 1 VP9, 2 AV1, 3 GIF).
     /// The editor starts with the last one exported.
     pub export_format: i32,
@@ -72,6 +75,7 @@ impl Default for Settings {
             show_cursor: true,
             shortcuts: true,
             agent_control: false,
+            release_candidates: None,
             export_format: 0,
             export_resolution: 1,
             export_denoise: false,
@@ -103,6 +107,21 @@ impl Settings {
         }
     }
 
+    pub fn wants_release_candidates(&self) -> bool {
+        self.release_candidates.unwrap_or(false)
+    }
+
+    /// Turns release candidates on for someone running one (`version`) who
+    /// hasn't chosen, so they get the next ones too. True if that changed the
+    /// settings: saved, it lasts once they're on the final version.
+    pub fn settle_release_candidates(&mut self, version: &str) -> bool {
+        let on = self.release_candidates.is_none() && version.contains("-rc.");
+        if on {
+            self.release_candidates = Some(true);
+        }
+        on
+    }
+
     pub fn save(&self) {
         let Some(path) = Self::path() else { return };
         let result = path
@@ -120,6 +139,31 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_candidate_turns_release_candidates_on_once() {
+        let mut s = Settings::default();
+        assert!(s.settle_release_candidates("0.10.0-rc.1"));
+        assert_eq!(s.release_candidates, Some(true));
+        // Kept by the final version, so there's nothing left to save.
+        assert!(!s.settle_release_candidates("0.10.0"));
+        assert!(s.wants_release_candidates());
+    }
+
+    #[test]
+    fn a_stable_version_leaves_release_candidates_off() {
+        let mut s: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!s.settle_release_candidates("0.9.1"));
+        assert_eq!(s.release_candidates, None);
+        assert!(!s.wants_release_candidates());
+    }
+
+    #[test]
+    fn a_release_candidate_keeps_the_users_choice() {
+        let mut s: Settings = serde_json::from_str(r#"{"release_candidates": false}"#).unwrap();
+        assert!(!s.settle_release_candidates("0.10.0-rc.2"));
+        assert!(!s.wants_release_candidates());
+    }
 
     #[test]
     fn missing_fields_use_defaults() {

@@ -214,7 +214,7 @@ cancelled (a partial file is deleted).
    position seeds `camera_overlay`.
 7. **Editor window**: preview, timeline, edit tools, export.
 8. **Preferences**: save folder, frame rate, countdown, cursor, default export
-   format.
+   format, release candidates (where Visor updates itself).
 9. **Recordings window**: every recording as a card with its thumbnail, to open,
    rename, show or move to the Trash ([docs/library.md](docs/library.md)).
 

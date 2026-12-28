@@ -9,7 +9,8 @@ user-invocable: true
 `site/` is the public landing page: one static `index.html`, `style.css` and images in
 `assets/`. It's deployed to Cloudflare Pages by `scripts/release-macos.sh --publish`
 (`scripts/deploy-site.sh`). So a site change committed in a feature PR **goes live with the
-next release**, when the feature can actually be downloaded. Don't run `deploy-site.sh`
+next stable release**, when the feature can actually be downloaded (a release candidate
+leaves the site as it was, see `docs/releasing.md`). Don't run `deploy-site.sh`
 yourself: it would advertise what isn't released, and it publishes the site.
 
 ## When a feature needs a site change
