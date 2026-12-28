@@ -169,16 +169,26 @@ enum Session {
 
 impl App {
     pub fn install(backend: Arc<dyn Backend>) -> Rc<App> {
+        let mut settings = Settings::load();
+        let updater = crate::updates::Updater::start();
+        // Only where updates come: a development build of a release candidate
+        // shares its settings with the installed app.
+        if let Some(updater) = &updater {
+            if settings.settle_release_candidates(env!("CARGO_PKG_VERSION")) {
+                settings.save();
+            }
+            updater.set_release_candidates(settings.wants_release_candidates());
+        }
         let app = Rc::new(App {
             backend,
-            settings: RefCell::new(Settings::load()),
+            settings: RefCell::new(settings),
             tray: RefCell::default(),
             shortcuts: RefCell::default(),
             taken_shortcuts: RefCell::default(),
             mark_note: Timer::default(),
             pending_start: RefCell::default(),
             stop_after: RefCell::default(),
-            updater: crate::updates::Updater::start(),
+            updater,
             panel: RefCell::default(),
             devices: RefCell::default(),
             session: RefCell::default(),
@@ -2051,6 +2061,8 @@ impl App {
             ui.set_export_format(s.export_format);
             ui.set_shortcuts(s.shortcuts);
             ui.set_agent_control(s.agent_control);
+            ui.set_updates_available(self.updater.is_some());
+            ui.set_release_candidates(s.wants_release_candidates());
             ui.set_mcp_command(crate::cli::mcp_command().into());
             ui.set_shortcuts_available(self.shortcuts.borrow().is_some());
             ui.set_shortcut_list(
@@ -2090,6 +2102,14 @@ impl App {
             if s.agent_control != ui.get_agent_control() {
                 s.agent_control = ui.get_agent_control();
                 tracing::info!(on = s.agent_control, "agent control");
+            }
+            let candidates = ui.get_release_candidates();
+            if s.wants_release_candidates() != candidates {
+                s.release_candidates = Some(candidates);
+                tracing::info!(on = candidates, "release candidates");
+                if let Some(updater) = &self.updater {
+                    updater.set_release_candidates(candidates);
+                }
             }
             s.save();
         }
