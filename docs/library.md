@@ -36,7 +36,9 @@ longer listed. One background thread renders them, one at a time; cards show wit
 thumbnail until theirs is ready.
 
 **In use.** `App::busy_for` tells whether a recording is being recorded (or recorded more
-onto), open in an editor, or being added to (`App::copies`). Cards say *Recording* or *Open*.
+onto), open in an editor, or used by something else (`App::copies`: videos being added, a
+background export or dead-time search, or a closed editor's jobs winding down). Cards say
+*Recording* or *Open*, and are listed again when that use ends (`copy_finished`).
 One being recorded doesn't open (`open_refusal`): its `project.json` isn't finished, and
 opening would run crash recovery on files still being written.
 Renaming a recording open in an editor goes through that editor's name
