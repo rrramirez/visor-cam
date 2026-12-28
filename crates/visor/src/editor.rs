@@ -126,7 +126,7 @@ fn add_take_to_steps(
 ) {
     for step in steps {
         match step {
-            Step::Edit(edit) => edit.append(clip),
+            Step::Edit(edit) => edit.insert(clip, None),
             Step::Markers(m) => {
                 m.extend(markers.iter().cloned());
                 m.sort_by_key(|m| m.at_us);
@@ -145,7 +145,7 @@ fn add_take_to_steps(
 fn add_to_steps(steps: &mut [Step], at: Micros, part: &Addition) {
     for step in steps {
         match step {
-            Step::Edit(edit) => edit.append_edit(&part.edit, at),
+            Step::Edit(edit) => edit.insert_edit(&part.edit, at, None),
             Step::Markers(m) => {
                 // As `Project::add` keeps one at the end before it.
                 for x in m.iter_mut().filter(|x| x.at_us >= at) {

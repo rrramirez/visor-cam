@@ -615,7 +615,7 @@ impl Project {
         let start = take.start_us;
         self.duration_us = start + duration;
         let clip = crate::Range(start, start + duration);
-        self.edit.append(clip);
+        self.edit.insert(clip, None);
         carry_blurs(&mut self.blurs, recorded_end, clip);
         self.markers.extend(markers.into_iter().map(|m| Marker {
             at_us: start + m.at_us.min(duration),
@@ -651,7 +651,7 @@ impl Project {
             ..t
         }));
         self.duration_us = start + addition.duration_us;
-        self.edit.append_edit(&addition.edit, start);
+        self.edit.insert_edit(&addition.edit, start, None);
         self.markers
             .extend(addition.markers.into_iter().map(|m| Marker {
                 at_us: start + m.at_us,
