@@ -102,7 +102,9 @@ start, coming back where they did), its markers, and its blurs, placed over the
 same content when its frame is letterboxed (`fit_rect`). This recording's blurs
 don't stretch over added footage, unlike over a take recorded onto it. A marker
 at the very end of a take or an addition is moved a microsecond in, so it stays
-there wherever that plays. Its title, speed, thumbnail and bubble layout aren't
+there wherever that plays; so is one at the very end of the recording when a
+take begins or something is added (`keep_before`), as what comes next starts at
+that moment. Its title, speed, thumbnail and bubble layout aren't
 taken; its camera shows in this recording's bubble.
 `Project::take_addition(at)` takes everything from source time `at` on out
 again, for undo, which also joins the clip that was cut for it (see
