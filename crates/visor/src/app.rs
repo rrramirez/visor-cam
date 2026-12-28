@@ -170,15 +170,14 @@ enum Session {
 impl App {
     pub fn install(backend: Arc<dyn Backend>) -> Rc<App> {
         let mut settings = Settings::load();
-        let updater = crate::updates::Updater::start();
-        // Only where updates come: a development build of a release candidate
-        // shares its settings with the installed app.
-        if let Some(updater) = &updater {
+        // Settled only where updates come: a development build of a release
+        // candidate shares its settings with the installed app.
+        let updater = crate::updates::Updater::start(|| {
             if settings.settle_release_candidates(env!("CARGO_PKG_VERSION")) {
                 settings.save();
             }
-            updater.set_release_candidates(settings.wants_release_candidates());
-        }
+            settings.wants_release_candidates()
+        });
         let app = Rc::new(App {
             backend,
             settings: RefCell::new(settings),

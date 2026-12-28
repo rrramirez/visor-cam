@@ -43,7 +43,9 @@ scripts/release-macos.sh --publish   # all of it, and publish
 **From another branch.** To release a fix without what `main` already has,
 branch `release-<version>` off the last stable tag and publish from there. The
 feed is still taken from `main` and committed back to it, from a temporary
-worktree, so `main` always has the whole feed.
+worktree, so `main` always has the whole feed. Bring the version's section of
+`CHANGELOG.md` to `main` yourself, taking what it released out of *Unreleased*
+there, or the next version announces it again.
 
 ## Invariants
 
@@ -56,6 +58,11 @@ worktree, so `main` always has the whole feed.
   `release-macos.sh`.** Otherwise candidates reach no one.
 - **A candidate doesn't deploy its own `site/`.** The site describes the version
   its Download button gives.
+- **No check without a yes.** Visor goes online only for those who let Sparkle
+  check automatically, or choose *Check for Updates…*; the site promises it.
+  Sparkle checks at once when its allowed channels change after it starts, even
+  if automatic checks are off. So `Updater::start` gives the delegate the choice
+  first, and `reset_cycle` does nothing unless automatic checks are on.
 - **Releases only go up.** The script refuses a version that isn't newer than the
   last stable one, which would take the site and its Download button back.
 
@@ -64,6 +71,9 @@ worktree, so `main` always has the whole feed.
 - Sparkle holds its delegate weakly; `Updater` has to keep it.
 - A packaged app and a development build share one `settings.json`. Only the
   packaged one, where there's an updater, turns candidates on for a candidate.
+- An update Sparkle has already downloaded is offered again without looking at
+  the feed, so a downloaded candidate can still come up after the switch is
+  turned off.
 - Versions up to 0.9.0 have no switch. They never see candidates.
 - The feed's `sparkle:version` is the `CFBundleVersion`, so a search for
   `0.10.0-rc.1` there finds the `shortVersionString` and links only.
@@ -73,4 +83,6 @@ worktree, so `main` always has the whole feed.
 `settings.rs` and `updates.rs` test the choice and the channels. Ordering and
 the feed need a packaged app: change a copy's `CFBundleIdentifier` (so it
 doesn't touch your own Visor's update settings), `SUFeedURL` and
-`SUPublicEDKey`, sign it again, and serve a feed on localhost.
+`SUPublicEDKey`, sign it again, and serve a feed on localhost. Count its
+requests with automatic checks refused (`SUEnableAutomaticChecks` false) and not
+yet asked about (no such key), not only with them on.

@@ -26,10 +26,16 @@ pub struct Updater {
 impl Updater {
     /// Starts Sparkle's updater if Visor is running from its app bundle with
     /// Sparkle inside. Must run on the main thread.
-    pub fn start() -> Option<Self> {
+    ///
+    /// `release_candidates` says whether updates include them, and is only
+    /// asked if there is an updater. Sparkle has to know before it starts: it
+    /// takes a change after that as a reason to check at once, even for those
+    /// who said no to automatic checks.
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    pub fn start(release_candidates: impl FnOnce() -> bool) -> Option<Self> {
         #[cfg(target_os = "macos")]
         {
-            let (controller, delegate) = macos::start()?;
+            let (controller, delegate) = macos::start(release_candidates)?;
             tracing::info!("updates: Sparkle started");
             Some(Self {
                 controller,
@@ -40,8 +46,7 @@ impl Updater {
         None
     }
 
-    /// Whether updates include release candidates, from the next check on. Off
-    /// until this is called.
+    /// Whether updates include release candidates, from the next check on.
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
     pub fn set_release_candidates(&self, on: bool) {
         #[cfg(target_os = "macos")]
@@ -99,8 +104,8 @@ mod macos {
     );
 
     impl Delegate {
-        fn new(mtm: MainThreadMarker) -> Retained<Self> {
-            let this = Self::alloc(mtm).set_ivars(Cell::new(false));
+        fn new(mtm: MainThreadMarker, release_candidates: bool) -> Retained<Self> {
+            let this = Self::alloc(mtm).set_ivars(Cell::new(release_candidates));
             // SAFETY: NSObject's init.
             unsafe { msg_send![super(this), init] }
         }
@@ -111,7 +116,9 @@ mod macos {
         }
     }
 
-    pub fn start() -> Option<(Retained<AnyObject>, Retained<Delegate>)> {
+    pub fn start(
+        release_candidates: impl FnOnce() -> bool,
+    ) -> Option<(Retained<AnyObject>, Retained<Delegate>)> {
         let mtm = MainThreadMarker::new()?;
         let app = NSBundle::mainBundle().bundlePath().to_string();
         if !app.ends_with(".app") {
@@ -126,7 +133,7 @@ mod macos {
             return None;
         }
         let class = AnyClass::get(c"SPUStandardUpdaterController")?;
-        let delegate = Delegate::new(mtm);
+        let delegate = Delegate::new(mtm, release_candidates());
         // SAFETY: Sparkle's documented initializer; a nil delegate uses the
         // standard behaviour. Called on the main thread (checked above).
         let controller: Option<Retained<AnyObject>> = unsafe {
@@ -141,14 +148,18 @@ mod macos {
         Some((controller?, delegate))
     }
 
-    /// Has Sparkle plan its next automatic check again, after a change to what
-    /// it looks for.
+    /// Has Sparkle plan its automatic checks again after a change to what it
+    /// looks for, which makes it check soon. Not for those who said no to
+    /// automatic checks, or haven't been asked: Sparkle would check anyway.
     pub fn reset_cycle(controller: &AnyObject) {
         // SAFETY: the controller's updater, and its documented method for this,
         // on the main thread.
         unsafe {
             let updater: Retained<AnyObject> = msg_send![controller, updater];
-            let _: () = msg_send![&updater, resetUpdateCycleAfterShortDelay];
+            let automatic: bool = msg_send![&updater, automaticallyChecksForUpdates];
+            if automatic {
+                let _: () = msg_send![&updater, resetUpdateCycleAfterShortDelay];
+            }
         }
     }
 
