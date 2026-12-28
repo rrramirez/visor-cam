@@ -87,6 +87,14 @@ mod macos {
                     .collect();
                 NSSet::from_retained_slice(&names)
             }
+
+            // SAFETY: as above; the item is an SUAppcastItem.
+            #[unsafe(method(updater:didFindValidUpdate:))]
+            fn found_update(&self, _updater: &AnyObject, item: &AnyObject) {
+                // SAFETY: a nonnull NSString property of SUAppcastItem.
+                let version: Retained<NSString> = unsafe { msg_send![item, displayVersionString] };
+                tracing::info!(%version, "updates: found one");
+            }
         }
     );
 
