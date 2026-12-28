@@ -7,6 +7,17 @@
         <description>Visor updates</description>
         <language>en</language>
         <item>
+            <title>0.9.1</title>
+            <pubDate>Mon, 28 Dec 2026 10:00:35 -0600</pubDate>
+            <link>https://visor-cam.pages.dev/</link>
+            <sparkle:version>0.9.1</sparkle:version>
+            <sparkle:releaseNotesLink>https://github.com/rrramirez/visor-cam/releases/tag/v0.9.1</sparkle:releaseNotesLink>
+            <sparkle:shortVersionString>0.9.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/rrramirez/visor-cam/releases/download/v0.9.1/Visor-0.9.1.dmg" length="20020182" type="application/octet-stream" sparkle:edSignature="8b6Bz6QrY2/BQxbvpOsADV/OJEM5Iebq6w1IKQDFsTRiXtFWPbyZEZHFYRJazTwDdG4HQx54oC5+PpWhwRJzAw=="/>
+        </item>
+        <item>
             <title>0.9.0</title>
             <pubDate>Fri, 27 Nov 2026 19:41:54 -0600</pubDate>
             <link>https://visor-cam.pages.dev/</link>
@@ -27,17 +38,6 @@
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
             <enclosure url="https://github.com/rrramirez/visor-cam/releases/download/v0.8.0/Visor-0.8.0.dmg" length="19144630" type="application/octet-stream" sparkle:edSignature="aWtct1Wx7RmwX8YxgQwLSKWC77DRLQF5kPknsdWccRMHI6mwIPtS85/KgtpSVnKPvnd0V9686DewNAHQNc+nCQ=="/>
-        </item>
-        <item>
-            <title>0.7.0</title>
-            <pubDate>Thu, 29 Oct 2026 19:35:12 -0500</pubDate>
-            <link>https://visor-cam.pages.dev/</link>
-            <sparkle:version>0.7.0</sparkle:version>
-            <sparkle:releaseNotesLink>https://github.com/rrramirez/visor-cam/releases/tag/v0.7.0</sparkle:releaseNotesLink>
-            <sparkle:shortVersionString>0.7.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/rrramirez/visor-cam/releases/download/v0.7.0/Visor-0.7.0.dmg" length="19001169" type="application/octet-stream" sparkle:edSignature="rb/a6KV8EcspNfgjVDbqGn1g2RflIyDpSrhR6Ze2ufvXM0OVoL6gkYnRD8gTmKUEtO7ECZ96EAS74S8rCS7lDg=="/>
         </item>
     </channel>
 </rss>
