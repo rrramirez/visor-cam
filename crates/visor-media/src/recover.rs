@@ -134,7 +134,7 @@ pub fn recover(dir: &Path) -> anyhow::Result<Project> {
 }
 
 /// Finishes the take that was being recorded onto `project` from what its
-/// tracks hold, as a clip at the end; drops it if its screen track has
+/// tracks hold, as a clip at its place, or last; drops it if its screen track has
 /// nothing readable.
 fn recover_take(dir: &Path, mut project: Project) -> anyhow::Result<Project> {
     let take = project.takes.last_mut().expect("a take being recorded");

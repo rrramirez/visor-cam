@@ -146,6 +146,7 @@ fn add_take_to_steps(
         match step {
             Step::Edit(edit) => edit.insert(clip, place),
             Step::Markers(m) => {
+                visor_core::project::keep_before(m, clip.0);
                 m.extend(markers.iter().cloned());
                 m.sort_by_key(|m| m.at_us);
             }
@@ -177,9 +178,7 @@ fn add_to_steps(
             }
             Step::Markers(m) => {
                 // As `Project::add` keeps one at the end before it.
-                for x in m.iter_mut().filter(|x| x.at_us >= at) {
-                    x.at_us = at.saturating_sub(1);
-                }
+                visor_core::project::keep_before(m, at);
                 m.extend(part.markers.iter().map(|x| Marker {
                     at_us: at + x.at_us,
                     ..x.clone()
@@ -3234,6 +3233,14 @@ mod tests {
         let Step::Edit(e) = &steps[3] else { panic!() };
         assert_eq!(e.ranges(), [Range(0, 5), Range(8, 20), Range(20, 25)]);
         assert!(e.is_valid(25));
+
+        // A marker at the very end of what was there stays its own.
+        let mut steps = vec![Step::Markers(vec![marker(20)])];
+        add_take_to_steps(&mut steps, 20, Range(20, 25), &[marker(20)], Some(10));
+        let Step::Markers(m) = &steps[0] else {
+            panic!()
+        };
+        assert_eq!(m.iter().map(|m| m.at_us).collect::<Vec<_>>(), [19, 20]);
     }
 
     #[test]

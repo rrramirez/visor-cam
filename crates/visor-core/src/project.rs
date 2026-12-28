@@ -188,6 +188,16 @@ pub fn carry_blurs(blurs: &mut Vec<Blur>, recorded_end: Micros, clip: crate::Ran
     blurs.extend(copies);
 }
 
+/// Moves markers at source time `end` or past it to just before it. One can
+/// be at the very end of a recording (marked while paused, then stopped),
+/// where the first moment of what's recorded or added next will be; so it
+/// stays with what it marked, wherever the new piece plays.
+pub fn keep_before(markers: &mut [Marker], end: Micros) {
+    for m in markers.iter_mut().filter(|m| m.at_us >= end) {
+        m.at_us = end.saturating_sub(1);
+    }
+}
+
 /// The file name of a track in take `n` (the recording's first piece being
 /// 1): `screen.mp4` → `screen-2.mp4`.
 pub fn take_file(file: &str, n: usize) -> String {
@@ -593,8 +603,10 @@ impl Project {
 
     /// Starts recording a take after what is recorded, into `tracks`;
     /// returns its number (2 for the first take), which names its files
-    /// ([`take_file`]).
+    /// ([`take_file`]). A marker at the very end of what is recorded moves
+    /// back to stay there ([`keep_before`]).
     pub fn begin_take(&mut self, tracks: Tracks) -> usize {
+        keep_before(&mut self.markers, self.duration_us);
         self.takes.push(Take {
             start_us: self.duration_us,
             duration_us: 0,
@@ -606,7 +618,8 @@ impl Project {
 
     /// Ends the take being recorded, `duration` long: the recording grows by
     /// it, it plays as a clip at its place (`take_place_us`, cutting the
-    /// clip there) or last, and `markers` (in the take's own time) are added. Blurs that lasted to the end go on over it, like the
+    /// clip there) or last, and `markers` (in the take's own time) are
+    /// added. Blurs that lasted to the end go on over it, like the
     /// whole-video blur they usually are. One with nothing recorded is
     /// dropped.
     pub fn finish_take(&mut self, duration: Micros, markers: Vec<Marker>) {
@@ -677,9 +690,7 @@ impl Project {
         // A marker right at the end (as a take's last can be) moves a
         // microsecond back, so it stays this recording's: what's from
         // `start` on is the addition's.
-        for m in self.markers.iter_mut().filter(|m| m.at_us >= start) {
-            m.at_us = start.saturating_sub(1);
-        }
+        keep_before(&mut self.markers, start);
         self.takes.extend(addition.pieces.into_iter().map(|t| Take {
             start_us: start + t.start_us,
             added: true,
@@ -1475,6 +1486,28 @@ mod tests {
         // marker at the take's very end stays in it.
         assert_eq!(p.output_time(15), 7 + 5 + 5);
         assert_eq!(p.output_time(p.markers[1].at_us), 7 + 4);
+    }
+
+    #[test]
+    fn a_marker_at_the_very_end_stays_there_when_a_take_goes_in_before_it() {
+        let marker = |at_us, text: &str| Marker {
+            at_us,
+            text: text.into(),
+        };
+        let mut p = Project::new("Demo", "2026-10-19T18:42:00Z", 20);
+        // Marked while paused, then stopped: right at the end.
+        p.markers = vec![marker(20, "The end")];
+        p.begin_take(Tracks::default());
+        p.take_place_us = Some(10);
+        // Marked as the take starts: the take's.
+        p.markers.push(marker(20, "The take"));
+        p.finish_take(5, Vec::new());
+        assert_eq!(
+            p.edit.ranges(),
+            [Range(0, 10), Range(20, 25), Range(10, 20)]
+        );
+        let plays = |i: usize| p.output_time(p.markers[i].at_us);
+        assert_eq!((plays(0), plays(1)), (24, 10));
     }
 
     #[test]

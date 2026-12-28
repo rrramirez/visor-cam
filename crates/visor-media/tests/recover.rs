@@ -123,7 +123,7 @@ fn project_written_at_start_without_duration_is_recovered() {
 }
 
 #[test]
-fn a_take_cut_short_by_a_crash_is_recovered_as_a_clip_at_the_end() {
+fn a_take_cut_short_by_a_crash_is_recovered_as_a_clip_at_its_place() {
     use visor_core::{Track, Tracks};
     let (dir, mut project) = common::project("recover-take", 2);
     let before = project.clone();
