@@ -21,7 +21,8 @@ edit), or one whose cancelled take is being put back.
 
 **Times.** All times are recorded (source) seconds, as markers and `status` report them, so
 they don't shift when something is removed or clips move. Things are addressed by time: a clip
-by a moment it plays, a removed stretch by a moment in it, a marker by its time (nearest within
+by a moment it plays or its start as reported (rounded to the millisecond, that can fall just
+before it, so `agent_edits::clip_at` looks for a start first), a removed stretch by a moment in it, a marker by its time (nearest within
 0.5 s, `MARKER_REACH`), a blur by a moment it covers or by `number`, its place in
 `get_recording`'s list (checked against the time when both are given).
 
