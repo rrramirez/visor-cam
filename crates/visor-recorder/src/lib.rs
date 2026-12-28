@@ -27,11 +27,15 @@ const DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 /// recording is paused) before what its writer holds is saved to the file,
 /// so a crash loses little. Matches the tracks' fragment length.
 const IDLE_FLUSH: Duration = Duration::from_millis(500);
-/// How long after recording starts or resumes a screen may send nothing
-/// before the last picture it sent earlier is recorded in its place. Most
-/// send one sooner, and where Visor's countdown can't be kept out of the
-/// recording (Linux), that earlier picture could show it.
-const STILL_AFTER: Micros = 500_000;
+/// How long after recording starts a screen may send nothing before the last
+/// picture it sent earlier is recorded as what was on it. On Linux Visor's
+/// countdown can't be kept out of the recording, so that picture could show
+/// it; hiding the countdown sends a new one.
+const FIRST_WAIT: Micros = if cfg!(target_os = "linux") {
+    500_000
+} else {
+    0
+};
 
 pub struct RecorderOptions {
     pub config: RecordingConfig,
@@ -581,34 +585,38 @@ fn spawn_video<F: Borrow<VideoFrame> + Send + 'static>(
             let mut epoch = usize::MAX;
             // The latest picture that came before recording started, or in a
             // pause. A screen that isn't changing sends no other, so it's
-            // recorded from the start or resume if nothing else comes.
+            // recorded from the start or resume until something else comes.
             let mut waiting: Option<VideoFrame> = None;
             let write = |writer: &mut VideoWriter, next: Next<F>| -> anyhow::Result<bool> {
-                let (pts, shown_from, elapsed, now_epoch) = {
+                // `until`: up to when the waiting picture was on screen, as
+                // far as known, in recorded time.
+                let (pts, shown_from, until, now_epoch) = {
                     let c = clock.lock().unwrap();
+                    let (pts, until) = match next {
+                        Next::Item(frame) => {
+                            let at = frame.borrow().host_ts;
+                            (c.pts(at), c.shown_from(at))
+                        }
+                        Next::Idle => (None, None),
+                        Next::Stop(at) => (None, Some(c.elapsed(at))),
+                    };
                     (
-                        match next {
-                            Next::Item(frame) => c.pts(frame.borrow().host_ts),
-                            Next::Idle | Next::Stop(_) => None,
-                        },
+                        pts,
                         waiting.as_ref().and_then(|w| c.shown_from(w.host_ts)),
-                        match next {
-                            Next::Stop(at) => c.elapsed(at),
-                            _ => c.elapsed(host_now()),
-                        },
+                        until.unwrap_or_else(|| c.elapsed(host_now())),
                         c.epoch(),
                     )
                 };
                 let mut keyframe = now_epoch != epoch;
                 let mut wrote = false;
-                // Up to when the waiting picture was on screen, as far as known.
-                let until = pts.unwrap_or(elapsed);
-                let due = match next {
-                    Next::Stop(_) => shown_from.is_some_and(|from| from < until),
-                    _ => shown_from.is_some_and(|from| until >= from + STILL_AFTER),
-                };
-                if due
-                    && let Some(from) = shown_from
+                // The first picture may be about to be replaced; one replaced
+                // in a later pause, or at the stop, isn't.
+                let first = epoch == usize::MAX;
+                let settled = matches!(next, Next::Stop(_))
+                    || (matches!(next, Next::Item(_)) && pts.is_none());
+                let wait = if first && !settled { FIRST_WAIT } else { 0 };
+                if let Some(from) = shown_from
+                    && until > from + wait
                     && let Some(frame) = waiting.take()
                 {
                     writer.write(&frame, from, keyframe)?;
@@ -1025,6 +1033,103 @@ mod tests {
         // The first piece is untouched.
         assert_eq!(p.tracks, first.tracks);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Records a [`StillScreen`] through `steps` (see [`Step`]) and checks
+    /// what it shows in the middle of each stretch.
+    fn check_still(name: &str, countdown: Option<u8>, steps: &[Step]) {
+        let dir = std::env::temp_dir().join(format!("visor-still-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (tx, rx) = bounded(8);
+        let rec = Recorder::start(
+            &StillScreen(rx),
+            RecorderOptions {
+                start_paused: countdown.is_some(),
+                ..options(&dir, false)
+            },
+        )
+        .unwrap();
+        if let Some(luma) = countdown {
+            tx.send(picture(luma)).unwrap();
+            thread::sleep(Duration::from_millis(50));
+            rec.resume();
+        }
+        let mut want = Vec::new();
+        for step in steps {
+            match *step {
+                Step::Show(luma) => tx.send(picture(luma)).unwrap(),
+                Step::Record(ms, luma) => {
+                    let from = rec.elapsed();
+                    thread::sleep(Duration::from_millis(ms));
+                    want.push(((from + rec.elapsed()) / 2, luma));
+                }
+                Step::PauseAndShow(luma) => {
+                    rec.pause();
+                    tx.send(picture(luma)).unwrap();
+                    thread::sleep(Duration::from_millis(50));
+                    rec.resume();
+                }
+            }
+        }
+        rec.stop().unwrap();
+        for (at, want) in want {
+            let luma = luma_at(&dir, at);
+            assert!(
+                luma.is_some_and(|l| l.abs_diff(want) < 8),
+                "{name} at {at}: {luma:?}, not {want}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    enum Step {
+        Show(u8),
+        /// Records for so many milliseconds, showing this.
+        Record(u64, u8),
+        /// Pauses, changes to this, and resumes.
+        PauseAndShow(u8),
+    }
+
+    #[test]
+    fn each_short_stretch_of_a_still_screen_shows_what_was_on_it() {
+        use Step::*;
+        check_still(
+            "pause-soon",
+            Some(100),
+            &[Record(300, 100), PauseAndShow(200), Record(300, 200)],
+        );
+        check_still(
+            "pauses",
+            None,
+            &[
+                Show(30),
+                Record(300, 30),
+                PauseAndShow(100),
+                Record(300, 100),
+                PauseAndShow(200),
+                Record(300, 200),
+            ],
+        );
+        check_still(
+            "change-soon",
+            None,
+            &[
+                Show(30),
+                Record(300, 30),
+                PauseAndShow(100),
+                Record(300, 100),
+                Show(200),
+                Record(300, 200),
+            ],
+        );
+        // On Linux the first could show the countdown.
+        if !cfg!(target_os = "linux") {
+            check_still(
+                "change-soon-after-countdown",
+                Some(100),
+                &[Record(300, 100), Show(200), Record(300, 200)],
+            );
+        }
     }
 
     #[test]

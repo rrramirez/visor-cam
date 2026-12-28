@@ -147,9 +147,9 @@ track is unreadable.
   of a still one comes before recording starts, during the countdown, and what
   changed in a pause comes in the pause. Buffers from then aren't recorded as
   they come: `spawn_video` keeps the latest, and records it from the start or
-  resume (`MediaClock::shown_from`) if nothing newer comes within half a second
-  (`STILL_AFTER`), or at the stop. Not sooner, as on Linux it can show the
-  countdown.
+  resume (`MediaClock::shown_from`) until something newer comes. On Linux the
+  first can show the countdown, so there it's only recorded if nothing newer
+  comes within half a second of the start (`FIRST_WAIT`).
 - The MP4 muxer places the first frame after a flush right after the one before,
   whatever its time, so `VideoWriter` repeats the old picture first
   (`hold_after_flush`).
