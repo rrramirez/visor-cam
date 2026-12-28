@@ -4,6 +4,11 @@ What's new in each version of Visor. The release script publishes the
 section for the version being released as its GitHub release notes, which
 is also what the update window shows.
 
+## Unreleased
+
+### New
+- **Release candidates:** try the next version before it's finished. Turn on *Get release candidates* in Preferences and updates include them; leave it off and nothing changes. You get the finished version too, when it's out. If you install a release candidate yourself, it's on already, and you can turn it off.
+
 ## 0.9.0
 
 ### New

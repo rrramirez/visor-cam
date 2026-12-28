@@ -213,7 +213,7 @@ cancelled (a partial file is deleted).
    position seeds `camera_overlay`.
 7. **Editor window**: preview, timeline, edit tools, export.
 8. **Preferences**: save folder, frame rate, countdown, cursor, default export
-   format.
+   format, release candidates (where Visor updates itself).
 
 ### Permissions (macOS)
 

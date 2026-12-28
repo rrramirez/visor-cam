@@ -190,7 +190,10 @@ Updates use [Sparkle](https://sparkle-project.org) (fetched by
 site; updates are signed with an EdDSA key kept in the keychain
 (`target/sparkle/bin/generate_keys --account com.rrramirez.visor`). To release:
 bump the version in `Cargo.toml`, add the release notes to
-`CHANGELOG.md`, then `scripts/release-macos.sh --publish`.
+`CHANGELOG.md`, then `scripts/release-macos.sh --publish`. A version like
+`0.10.0-rc.1` is released as a release candidate, only for those who turned on
+*Get release candidates* in Preferences. See
+[docs/releasing.md](docs/releasing.md).
 
 ### Linux
 

@@ -11,3 +11,5 @@ there.
   added recordings and videos, reading across them, crash recovery.
 - [editor-ui.md](editor-ui.md): the Slint editor window, its timeline, undo
   steps and shortcuts.
+- [releasing.md](releasing.md): stable releases and release candidates, the
+  update feed, the updater in the app.
