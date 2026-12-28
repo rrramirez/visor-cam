@@ -20,7 +20,7 @@ fn at(us: Micros) -> String {
 
 /// Whether agents are told both times as the same one (see [`secs`]).
 fn same_ms(a: Micros, b: Micros) -> bool {
-    (a + 500) / 1_000 == (b + 500) / 1_000
+    a.saturating_add(500) / 1_000 == b.saturating_add(500) / 1_000
 }
 
 /// The clip an agent means by `t`: the one starting there, to the
@@ -658,9 +658,13 @@ mod tests {
         assert_eq!(place_before(&p, Some(8 * S)), Ok(Some(8 * S)));
         assert_eq!(place_before(&p, Some(10 * S)), Ok(Some(8 * S)));
         assert_eq!(place_before(&p, Some(15 * S)), Ok(Some(12 * S)));
-        // Removed, or past the end.
-        for bad in [6 * S, 20 * S] {
+        // Removed, or past the end, however far.
+        for bad in [6 * S, 20 * S, Micros::MAX] {
             assert!(place_before(&p, Some(bad)).unwrap_err().contains("No clip"));
+            assert!(split(&p, bad).unwrap_err().contains("No clip"));
+            assert!(move_clip(&p, bad, None).unwrap_err().contains("No clip"));
+            let e = move_clip(&p, 9 * S, Some(bad)).unwrap_err();
+            assert!(e.contains("No clip"), "{e}");
         }
     }
 
