@@ -569,6 +569,16 @@ impl EditorWindow {
                 });
             }
         });
+        on!(on_seek_voice_bar, |e, i| {
+            // By its source time: a fraction of the timeline may round to
+            // just before its clip, which is another.
+            let bar = usize::try_from(i)
+                .ok()
+                .and_then(|i| voice_bars(&e.project.borrow()).into_iter().nth(i));
+            if let Some(bar) = bar {
+                e.control().seek(bar.source);
+            }
+        });
         on!(on_voiceover_sound, |e, i, x, done| {
             if done && let Ok(i) = usize::try_from(i) {
                 e.change_voiceovers(|v| {
@@ -1804,6 +1814,7 @@ impl EditorWindow {
 
     fn refresh_edit_ui(&self) {
         self.show_voiceovers();
+        self.show_voice_bars();
         let project = self.project.borrow();
         let d = project.duration_us.max(1) as f64;
         let edit = &project.edit;
@@ -2347,6 +2358,36 @@ impl EditorWindow {
         self.me.clone()
     }
 
+    /// The timeline's lane of voiceovers.
+    fn show_voice_bars(&self) {
+        let p = self.project.borrow();
+        let frac = |t: Micros| (t as f64 / p.duration_us.max(1) as f64) as f32;
+        let bars = voice_bars(&p);
+        let rows = bars.iter().map(|b| b.row + 1).max().unwrap_or(1);
+        let bars: Vec<crate::VoiceBar> = bars
+            .into_iter()
+            .map(|b| {
+                let v = &p.voiceovers[b.voiceover];
+                let covered = b.covered.iter().map(|&(start, end)| crate::Span {
+                    start: frac(start),
+                    end: frac(end),
+                });
+                crate::VoiceBar {
+                    voiceover: b.voiceover as i32,
+                    clip: b.clip as i32,
+                    start: frac(b.start),
+                    end: frac(b.end),
+                    row: b.row as i32,
+                    voice: v.voice.is_some(),
+                    camera: v.camera.is_some(),
+                    covered: ModelRc::new(covered.collect::<VecModel<_>>()),
+                }
+            })
+            .collect();
+        self.ui.set_voice_rows(rows as i32);
+        self.ui.set_voice_bars(ModelRc::new(VecModel::from(bars)));
+    }
+
     /// The Voiceovers section's rows.
     fn show_voiceovers(&self) {
         let rows: Vec<crate::VoiceoverRow> = {
@@ -2363,6 +2404,10 @@ impl EditorWindow {
                 })
                 .collect()
         };
+        // One added, deleted or undone may leave the others renumbered.
+        if self.ui.get_voiceovers().row_count() != rows.len() {
+            self.ui.set_picked_voiceover(-1);
+        }
         self.ui.set_voiceovers(ModelRc::new(VecModel::from(rows)));
     }
 
