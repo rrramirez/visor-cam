@@ -477,6 +477,16 @@ export component Editor inherits Window {
     in-out property <int> picked-voiceover: -1;
     // Goes up to scroll the picked voiceover's row into view.
     property <int> reveal-voiceover;
+    // Opening the section takes 160 ms, and it can't scroll past what has
+    // opened so far.
+    reveal-timer := Timer {
+        interval: 200ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.reveal-voiceover += 1;
+        }
+    }
     // Goes to where bar `voice-bars[i]` starts.
     callback seek-voice-bar(int);
     // Highlights a voiceover, letting go of anything else picked, so that
@@ -1057,7 +1067,11 @@ export component Editor inherits Window {
                                         }
                                         time-touch := TouchArea {
                                             mouse-cursor: pointer;
-                                            clicked => { if (m.pos >= 0) { root.seek(m.pos); } keys.focus(); }
+                                            clicked => {
+                                                root.picked-voiceover = -1;
+                                                if (m.pos >= 0) { root.seek(m.pos); }
+                                                keys.focus();
+                                            }
                                         }
                                     }
                                     LineEdit {
@@ -1704,8 +1718,12 @@ export component Editor inherits Window {
                         clicked => {
                             root.seek-voice-bar(k);
                             root.pick-voiceover(b.voiceover);
-                            root.voiceovers-open = true;
-                            root.reveal-voiceover += 1;
+                            if (root.voiceovers-open) {
+                                root.reveal-voiceover += 1;
+                            } else {
+                                root.voiceovers-open = true;
+                                reveal-timer.running = true;
+                            }
                             keys.focus();
                         }
                     }
