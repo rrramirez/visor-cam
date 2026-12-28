@@ -208,6 +208,7 @@ impl Recorder {
             session.video.clone(),
             screen_writer,
             clock.clone(),
+            FIRST_WAIT,
         )?];
         if let (Some(cam), Some(writer)) = (&camera, camera_writer) {
             workers.push(spawn_video(
@@ -215,6 +216,7 @@ impl Recorder {
                 cam.subscribe(),
                 writer,
                 clock.clone(),
+                FIRST_WAIT,
             )?);
         }
         if let (Some(mic), Some(writer)) = (&mic, mic_writer) {
@@ -473,7 +475,13 @@ impl VoiceRecorder {
         if let Some((rx, (w, h))) = camera {
             let file = format!("vcam-{n}.mp4");
             let writer = VideoWriter::create(&dir.join(&file), w, h, 30)?;
-            workers.push(spawn_video("camera", rx, writer, clock.clone())?);
+            workers.push(spawn_video(
+                "camera",
+                rx,
+                writer,
+                clock.clone(),
+                FIRST_WAIT,
+            )?);
             cam = Some(Track {
                 file,
                 width: Some(w),
@@ -577,6 +585,7 @@ fn spawn_video<F: Borrow<VideoFrame> + Send + 'static>(
     rx: Receiver<F>,
     mut writer: VideoWriter,
     clock: ClockRef,
+    first_wait: Micros,
 ) -> anyhow::Result<Worker> {
     let (stop_tx, stop_rx) = bounded(1);
     let handle = thread::Builder::new()
@@ -614,7 +623,7 @@ fn spawn_video<F: Borrow<VideoFrame> + Send + 'static>(
                 let first = epoch == usize::MAX;
                 let settled = matches!(next, Next::Stop(_))
                     || (matches!(next, Next::Item(_)) && pts.is_none());
-                let wait = if first && !settled { FIRST_WAIT } else { 0 };
+                let wait = if first && !settled { first_wait } else { 0 };
                 if let Some(from) = shown_from
                     && until > from + wait
                     && let Some(frame) = waiting.take()
@@ -1129,6 +1138,38 @@ mod tests {
                 Some(100),
                 &[Record(300, 100), Show(200), Record(300, 200)],
             );
+        }
+    }
+
+    #[test]
+    fn a_picture_that_may_show_the_countdown_waits_for_a_newer_one() {
+        // As on Linux: dropped for one soon after the start, used without.
+        for (newer, want) in [(Some(200), 200), (None, 100)] {
+            let dir = std::env::temp_dir().join(format!(
+                "visor-first-wait-{}-{}",
+                newer.is_some(),
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let writer = VideoWriter::create(&dir.join(SCREEN_FILE), 64, 64, 30).unwrap();
+            let mut clock = MediaClock::start(host_now());
+            clock.pause(host_now());
+            let clock: ClockRef = Arc::new(Mutex::new(clock));
+            let (tx, rx) = bounded(8);
+            let worker = spawn_video("screen", rx, writer, clock.clone(), 500_000).unwrap();
+            tx.send(picture(100)).unwrap();
+            thread::sleep(Duration::from_millis(50));
+            clock.lock().unwrap().resume(host_now());
+            thread::sleep(Duration::from_millis(100));
+            if let Some(luma) = newer {
+                tx.send(picture(luma)).unwrap();
+            }
+            thread::sleep(Duration::from_millis(1_100));
+            worker.stop.send(host_now()).unwrap();
+            worker.handle.join().unwrap().unwrap();
+            let luma = luma_at(&dir, 0);
+            assert!(luma.is_some_and(|l| l.abs_diff(want) < 8), "{luma:?}");
+            std::fs::remove_dir_all(&dir).unwrap();
         }
     }
 
