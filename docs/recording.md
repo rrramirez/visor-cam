@@ -71,32 +71,37 @@ While a cancelled take is being put back (`more_cancelled`), its recording
 can't be opened, recorded more onto, or edited by agents.
 
 **Added videos.** *Add video…* (the editor's menu, a drop on the editor,
-agents' `add_video`, `visor add`) adds other Visor recordings and video
-files (MP4, MOV, M4V, MKV, WebM) at the end, as takes too. `import::prepare`
-reads each one without changing anything: a recording (a folder with
-`project.json`) becomes one take per piece of it, with its edit, markers and
-blurs (`Addition`); a file is probed (`probe_video`: a video stream Visor
-can decode, the size as shown, the time it starts, whether its sound can be
+agents' `add_video`, `visor add`) adds other Visor recordings and video files
+(MP4, MOV, M4V, MKV, WebM) at the end, as takes too. `import::prepare` reads
+each one without changing anything: a recording (a folder with `project.json`)
+becomes one take per piece of it, with its edit, markers, blurs and voiceovers
+(`Addition`); a file is probed (`probe_video`: a video stream Visor can
+decode, the size as shown, the time it starts, whether its sound can be
 played) and becomes one take whose screen and mic tracks name the same file.
 Each take gets the lowest number no file or take has
 (`Project::free_take_number`), past the one before it in the same addition,
-and keeps its file's extension (`screen-3.mov`). The names are kept as empty files from the
-moment they're picked (`reserve`), so a take recorded or another addition
-made meanwhile can't take them, and `copy_in` never renames onto a file
-that isn't empty. If Visor quits during a copy, opening the editor removes
-what's left (`import::leftovers`: `.partial` files, and empty take files the
-project doesn't name), unless a copy into it, an agent's or a closed
-editor's, is still running (`App::copies`). `Prepared::copy` copies them in (written as
-`.partial`, then renamed; removed again on failure or cancel), then
-`Project::add` puts each at the recording's end: its takes after
-`duration_us`, its clips in its own play order (`EditList::append_edit`,
-which keeps what it had removed, and its trimmed start, coming back where
-they did), its markers, and its blurs, placed over the same content when its
+and keeps its file's extension (`screen-3.mov`); voiceovers' files get numbers
+of their own (`Project::reserve_voiceover`). The names are kept as empty files
+from the moment they're picked (`reserve`), so a take recorded or another
+addition made meanwhile can't take them, and `copy_in` never renames onto a
+file that isn't empty. If Visor quits during a copy, opening the editor
+removes what's left (`import::leftovers`: `.partial` files, and empty take or
+voiceover files the project doesn't name), unless a copy into it, an agent's
+or a closed editor's, is still running (`App::copies`). `Prepared::copy`
+copies them in: each is written as `.partial`, and all are renamed once the
+last is done, so until then only `.partial` and empty files can be left. (If
+Visor is killed after that but before the project is saved, a moment later,
+the finished files stay; a voiceover's go when the editor closes.) On failure or cancel they're removed again, but never a file with
+something in it that the copy didn't put there. Then `Project::add` puts each
+at the recording's end: its takes after `duration_us`, its clips in its own
+play order (`EditList::append_edit`, which keeps what it had removed, and its
+trimmed start, coming back where they did), its markers, its voiceovers (after
+this recording's own), and its blurs, placed over the same content when its
 frame is letterboxed (`fit_rect`). This recording's blurs don't stretch over
 added footage, unlike over a take recorded onto it. Its title, speed,
-thumbnail and bubble layout aren't taken; its camera shows in this
-recording's bubble. `Project::take_addition(at)` takes everything from source
-time `at` on out again, for undo (see [editor-ui.md](editor-ui.md)).
+thumbnail and bubble layout aren't taken; its camera shows in this recording's
+bubble. `Project::take_addition(at)` takes everything from source time `at` on
+out again, for undo (see [editor-ui.md](editor-ui.md)).
 
 **Starting from videos.** *New from Video…* (menu bar), "or start from a
 video…" (recorder panel), agents' `create_recording` and `visor import`

@@ -13,7 +13,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded, select};
 use visor_capture::camera::CameraStream;
 use visor_capture::mic::MicStream;
 use visor_capture::{Backend, ScreenRequest, ScreenSession, SystemAudio, host_now};
-use visor_core::project::take_file;
+use visor_core::project::{take_file, voice_camera_file, voice_file};
 use visor_core::{
     AudioBuffer, MediaClock, Micros, Project, RecordingConfig, Track, Tracks, VideoFrame,
 };
@@ -442,7 +442,9 @@ pub struct VoiceRecording {
 
 impl VoiceRecorder {
     /// Starts paused, writing what `mic` and `camera` (its frames and their
-    /// size) send into `dir`, numbered `n`.
+    /// size) send into `dir`, numbered `n`
+    /// ([`Project::reserve_voiceover`] gives a free one): files of that
+    /// number are written over.
     pub fn start(
         dir: &Path,
         n: usize,
@@ -461,7 +463,7 @@ impl VoiceRecorder {
         let mut voice = None;
         let mut cam = None;
         if let Some((rx, (w, h))) = camera {
-            let file = format!("vcam-{n}.mp4");
+            let file = voice_camera_file(n);
             let writer = VideoWriter::create(&dir.join(&file), w, h, 30)?;
             workers.push(spawn_video("camera", rx, writer, clock.clone())?);
             cam = Some(Track {
@@ -473,7 +475,7 @@ impl VoiceRecorder {
             });
         }
         if let Some(rx) = mic {
-            let file = format!("voice-{n}.m4a");
+            let file = voice_file(n);
             let writer = AudioWriter::create(&dir.join(&file))?;
             workers.push(spawn_audio("mic", rx, writer, clock.clone())?);
             voice = Some(file);
