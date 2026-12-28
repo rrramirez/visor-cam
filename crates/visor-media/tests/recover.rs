@@ -168,12 +168,32 @@ fn a_take_cut_short_by_a_crash_is_recovered_as_a_clip_at_the_end() {
         (before.tracks.clone(), before.edit.ranges()[0])
     );
 
+    // One to play at a place in the recording is recovered there.
+    let mut q = before.clone();
+    q.begin_take(Tracks {
+        screen: track("screen-2.mp4"),
+        ..Tracks::default()
+    });
+    q.take_place_us = Some(500_000);
+    q.save(&dir).unwrap();
+    let p = recover::load_or_recover(&dir).unwrap();
+    let end = before.duration_us;
+    assert_eq!(
+        p.edit.ranges(),
+        [
+            visor_core::Range(0, 500_000),
+            visor_core::Range(end, p.duration_us),
+            visor_core::Range(500_000, end)
+        ]
+    );
+
     // Nothing readable in a take: it's dropped, the recording as before.
     let mut q = before.clone();
     q.begin_take(Tracks {
         screen: track("screen-3.mp4"),
         ..Tracks::default()
     });
+    q.take_place_us = Some(500_000);
     q.save(&dir).unwrap();
     assert!(recover::is_interrupted(&dir));
     assert_eq!(recover::load_or_recover(&dir).unwrap(), before);
