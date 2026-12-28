@@ -8,8 +8,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, anyhow};
 use ffmpeg_next::{self as ffmpeg, Packet, Rational, media};
-use visor_core::project::{CAMERA_FILE, MIC_FILE, PROJECT_FILE, SCREEN_FILE, SYSTEM_FILE};
-use visor_core::{Addition, EditList, Micros, Project, Take, Track, Tracks};
+use visor_core::project::{
+    CAMERA_FILE, MIC_FILE, PROJECT_FILE, SCREEN_FILE, SYSTEM_FILE, voice_camera_file, voice_file,
+};
+use visor_core::{Addition, EditList, Micros, Project, Take, Track, Tracks, VoicePiece, Voiceover};
 
 use crate::decode::{open_input, rotation};
 
@@ -128,17 +130,20 @@ pub fn copy_in(
     cancel: &AtomicBool,
 ) -> anyhow::Result<()> {
     let partial = dst.with_extension("partial");
-    let result = copy_to(src, &partial, progress, cancel).and_then(|()| {
-        // Only onto nothing, or the empty file `prepare` kept its name with.
-        if fs::metadata(dst).is_ok_and(|m| m.len() > 0) {
-            return Err(anyhow!("{} is already there", dst.display()));
-        }
-        fs::rename(&partial, dst).map_err(Into::into)
-    });
+    let result = copy_to(src, &partial, progress, cancel).and_then(|()| place(&partial, dst));
     if result.is_err() {
         let _ = fs::remove_file(&partial);
     }
     result.with_context(|| format!("copying {}", src.display()))
+}
+
+/// Gives a finished copy its name: only onto nothing, or the empty file
+/// `prepare` kept the name with.
+fn place(partial: &Path, dst: &Path) -> anyhow::Result<()> {
+    if fs::metadata(dst).is_ok_and(|m| m.len() > 0) {
+        return Err(anyhow!("{} is already there", dst.display()));
+    }
+    fs::rename(partial, dst).map_err(Into::into)
 }
 
 fn copy_to(
@@ -189,9 +194,10 @@ pub fn is_recording(path: &Path) -> bool {
 
 /// Reads `paths` (Visor recording folders and video files), to add to the
 /// recording `project` in `dir`, refusing any it can't: this recording
-/// itself, one being recorded, a video it can't play. Their files get the
-/// next free take numbers ([`Project::free_take_number`]), kept as empty
-/// files in `dir` until [`Prepared::copy`] fills them in, so nothing else
+/// itself, one being recorded or with a file missing, a video it can't play.
+/// Their files get the next free take numbers
+/// ([`Project::free_take_number`]), and voiceovers' the next free ones of
+/// theirs ([`Project::reserve_voiceover`]), kept as empty files in `dir` until [`Prepared::copy`] fills them in, so nothing else
 /// takes them meanwhile; if it fails, they're removed.
 pub fn prepare(dir: &Path, project: &Project, paths: &[PathBuf]) -> anyhow::Result<Prepared> {
     let mut prepared = Prepared {
@@ -254,11 +260,43 @@ fn prepare_into(
 impl Prepared {
     /// Copies the files into `dir`, telling `progress` how far it is over
     /// all of them. On failure or `cancel`, all of its files are removed.
+    /// They get their names once all are copied, so if Visor quits during
+    /// it, only `.partial` and empty files are left ([`leftovers`]).
     pub fn copy(
         &self,
         dir: &Path,
         progress: &mut dyn FnMut(f64),
         cancel: &AtomicBool,
+    ) -> anyhow::Result<()> {
+        let partial = |name: &str| dir.join(name).with_extension("partial");
+        let (mut started, mut placed) = (0, 0);
+        let result = self.copy_files(dir, &partial, progress, cancel, &mut started, &mut placed);
+        if result.is_err() {
+            for name in self.files().take(started) {
+                let _ = fs::remove_file(partial(name));
+            }
+            for (i, name) in self.files().enumerate() {
+                let path = dir.join(name);
+                // Its own copies, and the names it kept for the rest: a file
+                // with something in it that it didn't put there isn't its.
+                if i < placed || fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+        result
+    }
+
+    /// Does [`copy`](Self::copy)'s copying, counting the files it `started`
+    /// to copy and those it `placed` under their names.
+    fn copy_files(
+        &self,
+        dir: &Path,
+        partial: &dyn Fn(&str) -> PathBuf,
+        progress: &mut dyn FnMut(f64),
+        cancel: &AtomicBool,
+        started: &mut usize,
+        placed: &mut usize,
     ) -> anyhow::Result<()> {
         let sizes: Vec<u64> = self
             .copies
@@ -267,24 +305,23 @@ impl Prepared {
             .collect();
         let total = sizes.iter().sum::<u64>().max(1) as f64;
         let mut done = 0u64;
-        for (i, (src, name)) in self.copies.iter().enumerate() {
-            let size = sizes[i] as f64;
-            let result = copy_in(
+        for ((src, name), &size) in self.copies.iter().zip(&sizes) {
+            *started += 1;
+            copy_to(
                 src,
-                &dir.join(name),
-                &mut |p| {
-                    progress((done as f64 + p * size) / total);
-                },
+                &partial(name),
+                &mut |p| progress((done as f64 + p * size as f64) / total),
                 cancel,
-            );
-            if let Err(e) = result {
-                // Those copied, and those kept for the rest.
-                for name in self.files() {
-                    let _ = fs::remove_file(dir.join(name));
-                }
-                return Err(e);
-            }
-            done += sizes[i];
+            )
+            .with_context(|| format!("copying {}", src.display()))?;
+            done += size;
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(anyhow!("cancelled"));
+        }
+        for name in self.files() {
+            place(&partial(name), &dir.join(name))?;
+            *placed += 1;
         }
         progress(1.0);
         Ok(())
@@ -314,7 +351,8 @@ fn numbered(base: &str, n: usize, file: &str) -> String {
     }
 }
 
-/// Another Visor recording, as it's edited: each of its pieces a take.
+/// Another Visor recording, as it's edited: each of its pieces a take, and
+/// its voiceovers.
 fn recording(
     dir: &Path,
     project: &Project,
@@ -383,6 +421,11 @@ fn recording(
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
+    let voiceovers = theirs
+        .voiceovers
+        .iter()
+        .filter_map(|v| voiceover(dir, project, src, theirs.duration_us, v, copies).transpose())
+        .collect::<anyhow::Result<Vec<_>>>()?;
     let size = theirs
         .tracks
         .screen
@@ -394,9 +437,60 @@ fn recording(
         edit: theirs.edit,
         markers: theirs.markers,
         blurs: theirs.blurs,
-        voiceovers: Vec::new(),
+        voiceovers,
         size,
     })
+}
+
+/// A voiceover `v` of the recording in `src`, `duration` long, its files
+/// under a free number. `None` if it's over nothing of the recording: it
+/// could never play.
+fn voiceover(
+    dir: &Path,
+    project: &Project,
+    src: &Path,
+    duration: Micros,
+    v: &Voiceover,
+    copies: &mut Vec<(PathBuf, String)>,
+) -> anyhow::Result<Option<Voiceover>> {
+    // Inside the recording, or it'd be heard over what comes after it.
+    let pieces: Vec<VoicePiece> = v
+        .pieces
+        .iter()
+        .map(|p| VoicePiece {
+            end_us: p.end_us.min(duration),
+            ..*p
+        })
+        .filter(|p| p.end_us > p.start_us)
+        .collect();
+    if pieces.is_empty() {
+        return Ok(None);
+    }
+    if let Some(gone) = v.files().find(|f| !src.join(f).is_file()) {
+        return Err(anyhow!("its voiceover file {gone} is missing"));
+    }
+    let n = project
+        .reserve_voiceover(dir, v.voice.is_some(), v.camera.is_some())
+        .context("can't make a voiceover's file in the recording")?;
+    let voice = v.voice.as_ref().map(|file| {
+        let name = voice_file(n);
+        copies.push((src.join(file), name.clone()));
+        name
+    });
+    let camera = v.camera.as_ref().map(|track| {
+        let name = voice_camera_file(n);
+        copies.push((src.join(&track.file), name.clone()));
+        Track {
+            file: name,
+            ..track.clone()
+        }
+    });
+    Ok(Some(Voiceover {
+        pieces,
+        voice,
+        camera,
+        clip_sound: v.clip_sound,
+    }))
 }
 
 /// A video file: one take, its picture and sound from the same file.
@@ -453,18 +547,20 @@ fn video(
 
 /// Files an addition that never finished left in the recording `dir` (Visor
 /// quit while copying): half-copied `.partial` files, and the empty files
-/// that kept take numbers for it, which the project doesn't name.
+/// that kept take and voiceover numbers for it, which the project doesn't
+/// name.
 pub fn leftovers(dir: &Path, project: &Project) -> Vec<String> {
     let used: Vec<&str> = std::iter::once(&project.tracks)
         .chain(project.takes.iter().map(|t| &t.tracks))
         .flat_map(|t| [&t.screen, &t.camera, &t.mic, &t.system])
         .flatten()
         .map(|t| t.file.as_str())
+        .chain(project.voiceovers.iter().flat_map(Voiceover::files))
         .collect();
-    let take_stem = |name: &str| {
+    let numbered_stem = |name: &str| {
         let stem = name.split_once('.').map_or(name, |(s, _)| s);
         stem.rsplit_once('-').is_some_and(|(base, n)| {
-            ["screen", "camera", "mic", "system"].contains(&base)
+            ["screen", "camera", "mic", "system", "voice", "vcam"].contains(&base)
                 && !n.is_empty()
                 && n.bytes().all(|b| b.is_ascii_digit())
         })
@@ -478,8 +574,8 @@ pub fn leftovers(dir: &Path, project: &Project) -> Vec<String> {
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
             let empty = e.metadata().is_ok_and(|m| m.len() == 0);
-            let left = (name.ends_with(".partial") && take_stem(&name))
-                || (empty && take_stem(&name) && !used.contains(&name.as_str()));
+            let left = (name.ends_with(".partial") && numbered_stem(&name))
+                || (empty && numbered_stem(&name) && !used.contains(&name.as_str()));
             left.then_some(name)
         })
         .collect()

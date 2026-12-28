@@ -281,6 +281,219 @@ fn preparing_keeps_the_take_numbers_it_picks() {
     common::cleanup(&elsewhere);
 }
 
+/// The names of the files in `dir`, sorted.
+fn names(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A voiceover over `pieces` (from, to, from in its files), its files
+/// numbered `n`, written to `dir` with their own names in them.
+fn voiceover(
+    dir: &std::path::Path,
+    n: usize,
+    camera: bool,
+    pieces: &[(u64, u64, u64)],
+) -> visor_core::Voiceover {
+    let (voice, cam) = (format!("voice-{n}.m4a"), format!("vcam-{n}.mp4"));
+    let from = dir.file_name().unwrap().to_string_lossy();
+    std::fs::write(dir.join(&voice), format!("{from} {voice}")).unwrap();
+    if camera {
+        std::fs::write(dir.join(&cam), format!("{from} {cam}")).unwrap();
+    }
+    visor_core::Voiceover {
+        pieces: pieces
+            .iter()
+            .map(|&(start_us, end_us, file_us)| visor_core::VoicePiece {
+                start_us,
+                end_us,
+                file_us,
+            })
+            .collect(),
+        voice: Some(voice),
+        camera: camera.then(|| visor_core::Track {
+            file: cam,
+            width: Some(320),
+            height: Some(240),
+            fps: Some(30),
+            start_us: None,
+        }),
+        clip_sound: 0.5,
+    }
+}
+
+#[test]
+fn an_added_recording_brings_its_voiceovers_files_under_free_numbers() {
+    use visor_media::import::prepare;
+    const S: u64 = 1_000_000;
+    let (dir, mut project) = project("add-vo", 1);
+    project.voiceovers = vec![voiceover(&dir, 1, false, &[(0, S / 2, 0)])];
+    // Deleted, but the editor can still bring it back.
+    voiceover(&dir, 2, true, &[]);
+    let (other, mut theirs) = common::project("add-vo-other", 2);
+    theirs.voiceovers = vec![
+        voiceover(&other, 1, true, &[(S, 2 * S, 0), (0, S / 2, S)]),
+        // All of what it was over is deleted: bringing that back brings it
+        // back. Past the end (from elsewhere), it's cut to the recording.
+        voiceover(&other, 4, false, &[(S / 2, 9 * S, 0)]),
+        // Over nothing: it could never be heard.
+        voiceover(&other, 5, false, &[(3 * S, 4 * S, 0)]),
+    ];
+    theirs.edit.cut(S / 2, S);
+    theirs.save(&other).unwrap();
+    let originals = names(&other);
+    let length = theirs.duration_us;
+
+    let prepared = prepare(&dir, &project, std::slice::from_ref(&other)).unwrap();
+    // Recorded while they're copied: it gets another number.
+    assert_eq!(project.reserve_voiceover(&dir, true, true).unwrap(), 5);
+    std::fs::write(dir.join("voice-5.m4a"), b"meanwhile").unwrap();
+    prepared
+        .copy(&dir, &mut |_| {}, &AtomicBool::new(false))
+        .unwrap();
+    let at = project.duration_us;
+    for a in prepared.additions {
+        project.add(a);
+    }
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let (mine, from) = (
+        dir.file_name().unwrap().to_string_lossy().into_owned(),
+        other.file_name().unwrap().to_string_lossy().into_owned(),
+    );
+    let [own, first, second] = &project.voiceovers[..] else {
+        panic!("{:?}", project.voiceovers)
+    };
+    assert_eq!(own.voice.as_deref(), Some("voice-1.m4a"));
+    assert_eq!(first.voice.as_deref(), Some("voice-3.m4a"));
+    let cam = first.camera.as_ref().unwrap();
+    assert_eq!((cam.file.as_str(), cam.width), ("vcam-3.mp4", Some(320)));
+    assert_eq!(first.clip_sound, 0.5);
+    let pieces = |v: &visor_core::Voiceover| {
+        v.pieces
+            .iter()
+            .map(|p| (p.start_us - at, p.end_us - at, p.file_us))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pieces(first), [(S, length, 0), (0, S / 2, S)]);
+    assert_eq!(second.voice.as_deref(), Some("voice-4.m4a"));
+    assert_eq!(pieces(second), [(S / 2, length, 0)]);
+    assert_eq!(read("voice-1.m4a"), format!("{mine} voice-1.m4a"));
+    assert_eq!(read("voice-2.m4a"), format!("{mine} voice-2.m4a"));
+    assert_eq!(read("voice-3.m4a"), format!("{from} voice-1.m4a"));
+    assert_eq!(read("vcam-3.mp4"), format!("{from} vcam-1.mp4"));
+    assert_eq!(read("voice-4.m4a"), format!("{from} voice-4.m4a"));
+    assert_eq!(read("voice-5.m4a"), "meanwhile");
+    // The original is as it was.
+    assert_eq!(names(&other), originals);
+    assert_eq!(visor_core::Project::load(&other).unwrap(), theirs);
+
+    // And on into a third.
+    project.save(&dir).unwrap();
+    let (third, mut into) = common::project("add-vo-third", 1);
+    let prepared = prepare(&third, &into, std::slice::from_ref(&dir)).unwrap();
+    prepared
+        .copy(&third, &mut |_| {}, &AtomicBool::new(false))
+        .unwrap();
+    for a in prepared.additions {
+        into.add(a);
+    }
+    assert_eq!(into.voiceovers.len(), 3);
+    assert_eq!(
+        std::fs::read_to_string(third.join("vcam-2.mp4")).unwrap(),
+        format!("{from} vcam-1.mp4")
+    );
+
+    // One whose file is gone: refused, saying which, and nothing is left.
+    std::fs::remove_file(other.join("vcam-1.mp4")).unwrap();
+    let before = names(&dir);
+    let err = format!(
+        "{:#}",
+        prepare(&dir, &project, std::slice::from_ref(&other)).unwrap_err()
+    );
+    assert!(
+        err.contains("vcam-1.mp4") && err.contains("missing"),
+        "{err}"
+    );
+    assert_eq!(names(&dir), before);
+    for d in [dir, other, third] {
+        common::cleanup(&d);
+    }
+}
+
+#[test]
+fn an_addition_cut_short_leaves_nothing_but_what_was_there() {
+    use visor_media::import::{leftovers, prepare};
+    const S: u64 = 1_000_000;
+    let (dir, mut project) = project("add-vo-cut", 1);
+    project.voiceovers = vec![voiceover(&dir, 1, true, &[(0, S, 0)])];
+    // The project's, though nothing is in it.
+    std::fs::write(dir.join("voice-1.m4a"), b"").unwrap();
+    // Deleted from it, with something in it: not an addition's.
+    voiceover(&dir, 2, false, &[]);
+    let (other, mut theirs) = common::project("add-vo-cut-other", 1);
+    theirs.voiceovers = vec![
+        voiceover(&other, 1, true, &[(0, S, 0)]),
+        voiceover(&other, 2, true, &[(0, S, 0)]),
+    ];
+    theirs.save(&other).unwrap();
+    let before = names(&dir);
+
+    // Visor quits at any moment of the copy: what it leaves is found, and
+    // is all that it leaves.
+    let prepared = prepare(&dir, &project, std::slice::from_ref(&other)).unwrap();
+    let mut moments = 0;
+    prepared
+        .copy(
+            &dir,
+            &mut |p| {
+                if p < 1.0 {
+                    let left = leftovers(&dir, &project);
+                    let mut kept = names(&dir);
+                    kept.retain(|n| !left.contains(n));
+                    assert_eq!(kept, before, "at {p}");
+                    moments += 1;
+                }
+            },
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+    assert!(moments > prepared.copies.len(), "{moments}");
+    assert!(leftovers(&dir, &project).is_empty());
+    for name in prepared.files() {
+        std::fs::remove_file(dir.join(name)).unwrap();
+    }
+
+    // Cancelled near the end.
+    let cancel = AtomicBool::new(false);
+    let prepared = prepare(&dir, &project, std::slice::from_ref(&other)).unwrap();
+    let cancelled = prepared.copy(
+        &dir,
+        &mut |p| cancel.store(p > 0.99, Ordering::Relaxed),
+        &cancel,
+    );
+    assert!(cancelled.is_err());
+    assert_eq!(names(&dir), before);
+
+    // Something else is in a name it kept: it stays, and the rest goes.
+    let prepared = prepare(&dir, &project, std::slice::from_ref(&other)).unwrap();
+    std::fs::write(dir.join("vcam-4.mp4"), b"someone's").unwrap();
+    assert!(
+        prepared
+            .copy(&dir, &mut |_| {}, &AtomicBool::new(false))
+            .is_err()
+    );
+    assert_eq!(std::fs::read(dir.join("vcam-4.mp4")).unwrap(), b"someone's");
+    std::fs::remove_file(dir.join("vcam-4.mp4")).unwrap();
+    assert_eq!(names(&dir), before);
+    common::cleanup(&dir);
+    common::cleanup(&other);
+}
+
 #[test]
 fn pickers_list_upper_case_names_too() {
     // Linux pickers match extensions case by case; phones name files IMG_0001.MOV.

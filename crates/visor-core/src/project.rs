@@ -803,7 +803,8 @@ impl Project {
     /// empty ones in `dir` (its `voice`, its `camera` or both), and returns
     /// it. A number a file in `dir` or a voiceover here has isn't free: one
     /// deleted or undone may still be wanted, and one being recorded or
-    /// copied in is. Nothing already there is ever opened.
+    /// copied in (a `.partial` file, maybe left by a copy cut short) is.
+    /// Nothing already there is ever opened.
     pub fn reserve_voiceover(&self, dir: &Path, voice: bool, camera: bool) -> io::Result<usize> {
         let mut n = 0;
         'next: loop {
@@ -811,7 +812,9 @@ impl Project {
             let names = [voice_file(n), voice_camera_file(n)];
             let taken = |name: &String| {
                 self.voiceovers.iter().any(|v| v.files().any(|f| f == name))
-                    || dir.join(name).symlink_metadata().is_ok()
+                    || [dir.join(name), dir.join(name).with_extension("partial")]
+                        .iter()
+                        .any(|path| path.symlink_metadata().is_ok())
             };
             if names.iter().any(taken) {
                 continue;
@@ -1687,7 +1690,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("voice-1.m4a"), b"voice").unwrap();
-        fs::write(dir.join("vcam-2.mp4"), b"camera").unwrap();
+        fs::write(dir.join("vcam-2.partial"), b"camera").unwrap();
         let mut p = Project::new("Demo", "2026-12-28T10:00:00Z", 20);
         // Its file is gone, but another in its place would play for it.
         p.voiceovers.push(Voiceover {
@@ -1705,7 +1708,7 @@ mod tests {
         assert_eq!((len("voice-5.m4a"), len("vcam-5.mp4")), (Some(0), None));
         assert_eq!((len("voice-6.m4a"), len("vcam-6.mp4")), (None, Some(0)));
         assert_eq!(len("voice-1.m4a"), Some(5));
-        assert_eq!(len("vcam-2.mp4"), Some(6));
+        assert_eq!(len("vcam-2.partial"), Some(6));
         fs::remove_dir_all(&dir).unwrap();
     }
 
