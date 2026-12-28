@@ -1566,6 +1566,8 @@ impl App {
                 copies.remove(i);
             }
         }
+        // The Recordings window marked it in use meanwhile.
+        self.library_changed();
         // A rename held while it was written to (its editor closed, and that
         // editor's own jobs wound down, meanwhile) happens now, if nothing
         // else has the folder.

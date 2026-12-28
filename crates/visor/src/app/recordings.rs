@@ -182,7 +182,7 @@ impl App {
             Some(Busy::Recording) => {}
             Some(Busy::Adding) => {
                 return note(
-                    "Something is being written into it (videos added, or an export); rename it once that's done.",
+                    "Something is using it (videos being added, an export or a search); rename it once that's done.",
                 );
             }
             // Open, but its editor wasn't found above: never rename under it.
