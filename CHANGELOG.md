@@ -9,6 +9,12 @@ is also what the update window shows.
 ### New
 - **Voiceovers on the timeline:** a lane under the clips shows where each voiceover plays, so you can see what's narrated and what a cut will affect. The bars move with their clips, split around what you delete and come back with it. Where voiceovers overlap, each has its own row, dimmed where a later one plays instead. Click a bar to go to where it starts and find it in the Voiceovers section, where voiceovers are now numbered.
 
+### Improved
+- **Voiceovers come with Add video:** a recording you add to another now brings its voiceovers, voice and camera, over the same moments and at the same *Clip sound*. They're listed after the recording's own, and **⌘Z** takes them out with the rest. Agents' `add_video` and `visor add` bring them too.
+
+### Fixed
+- If Visor quit while adding a long video or recording, files already copied could stay in the recording's folder unused. Opening the recording now removes what such a copy left.
+
 ## 0.10.0
 
 ### New

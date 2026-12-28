@@ -40,8 +40,16 @@ voices too, so a narrated stretch over a still, silent video isn't a pause.
 **Recording.** `VoiceRecorder::start(dir, n, mic, camera)` writes `voice-N.m4a` and/or
 `vcam-N.mp4` from the mic's and camera's broadcast streams, on one clock that starts
 paused; `resume` starts it when playback starts, after the countdown. `stop` returns the
-duration and the files; `discard` deletes them. `N` is the lowest number no `voice-N` or
-`vcam-N` file has.
+duration and the files; `discard` deletes them. `N` comes from
+`Project::reserve_voiceover`: the lowest number no `voice-N` or `vcam-N` file in the folder
+has, nor a voiceover in the project (whose file may be gone). It keeps the names by making
+empty files, only where there are none.
+
+**With an added recording.** *Add video* of a recording with voiceovers brings them
+(`Addition::voiceovers`, see [recording.md](recording.md)): over the same moments, at the same
+*Clip sound*, after this recording's own in the list. Their files are copied in under numbers
+from `reserve_voiceover`. One whose clips are all deleted comes too, as bringing them back
+brings it back; one with a file missing makes the addition fail, as a missing track does.
 
 **Editor.** *Record voiceover…* opens a panel (`vo-panel`): voice and camera switches with
 pickers, a level meter and a camera preview, and what it will cover
@@ -80,6 +88,9 @@ can't record voiceovers.
 
 - Pieces are in source time and in play order as recorded; `file_us` grows along them, so
   each piece plays the right moment of the files whatever the clip order later becomes.
+- Voiceover files are only ever made under a number `reserve_voiceover` gave. An agent's
+  addition can be copying voiceovers in while the user records one in the editor, and the
+  recorder writes over the files of the number it's given.
 - A voiceover's files stay in the folder while anything may still need them: its editor
   (whose undo can bring it back), or whatever holds the folder in `App::copies` (a copy,
   an export or dead-time search, a closed editor's jobs winding down).
@@ -99,9 +110,6 @@ can't record voiceovers.
 
 ## Gotchas
 
-- *Add video* of a recording with voiceovers doesn't bring them (`Addition` has no
-  voiceovers, and their files aren't copied).
-
 - The panel's state is in a `RefCell`, and asking for camera or mic permission or opening
   a device can run the event loop, where the preview timer borrows it too. Don't hold a
   borrow across those calls; the camera is opened on a thread and handed back through a
@@ -116,10 +124,13 @@ can't record voiceovers.
 ## Tests
 
 `visor-core` `project` (`voiceovers_lay_voice_and_camera_over_what_they_cover`, the ducking
-envelope), `edit` (`a_stretch_plays_on_across_clips`), `visor-recorder`
+envelope, going in and out with an addition, numbers kept), `edit`
+(`a_stretch_plays_on_across_clips`), `visor-recorder`
 (`a_voiceover_records_voice_and_camera_without_a_screen`), `visor-media` `tests/voiceover.rs`
-(an export: the video's sound at a quarter under the voice, the voiceover camera in the
-bubble, both from the right point in their files; *Remove pauses* hearing a voice), `visor` `editor.rs` (`a_voiceover_covers_what_played_while_it_recorded`,
+(an export: the video's sound at a quarter under the voice, the voiceover camera in the bubble,
+both from the right point in their files; the same for a recording added with its voiceover;
+*Remove pauses* hearing a voice) and `tests/import.rs` (their files copied in, and a copy cut
+short), `visor` `editor.rs` (`a_voiceover_covers_what_played_while_it_recorded`,
 `voiceover_bars_follow_what_plays_of_them`, `overlapping_voiceover_bars_show_which_plays`),
 `agent_edits.rs` and `cli.rs` (listing and deleting). The panel, countdown and recording with
 real devices are checked live (the `ui-test` skill).

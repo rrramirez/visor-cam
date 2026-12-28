@@ -8,7 +8,7 @@ callbacks.
 ## How it works
 
 **State.** `EditorWindow` holds the `Project`, the `Player`, and undo / redo
-stacks of `Step`s: a whole `EditList`, marker list or blur list as it was.
+stacks of `Step`s: a whole `EditList`, marker, blur or voiceover list as it was.
 Every change goes through `apply` (edits), `change_markers` or
 `change_blurs`, which push one step, save `project.json` and call
 `refresh_edit_ui` to rebuild the Slint models.
@@ -24,7 +24,8 @@ doesn't take the addition out too, it is put into every step below it
 (`strip_from_steps`). Recording more makes additions permanent: their
 `Added` steps go, and an addition waiting to be redone can't be. Files
 copied in that the recording no longer uses are deleted when the editor
-closes (`remove_unused_added_files`), and closing cancels a copy. Drops come
+closes (`remove_unused_added_files`; voiceovers' by
+`App::tidy_voiceovers`, see [voiceover.md](voiceover.md)), and closing cancels a copy. Drops come
 from winit's `DroppedFile`, one event per file, gathered for 100 ms.
 
 **Voiceovers.** *Record voiceover…*, its panel, countdown and recording, and
@@ -95,11 +96,11 @@ space.
   old timeline.
 - A step to undo holds a whole list, so undo restores the order of clips
   along with their ranges.
-- Only one addition copies at a time, and none while exporting or finding
-  pauses; while it copies, Export, *Remove pauses* and *Record more* wait
-  (`is_busy`), as each would act on the recording without it. An agent's
-  copy that finishes after the editor was opened is refused if the editor
-  is busy.
+- Only one addition copies at a time, and none while exporting, finding pauses
+  or recording a voiceover (a drop can come during any of them); while it
+  copies, Export, *Remove pauses* and *Record more* wait (`is_busy`), as each
+  would act on the recording without it. An agent's copy that finishes after
+  the editor was opened is refused if the editor is busy.
 
 ## Gotchas
 

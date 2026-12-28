@@ -162,7 +162,8 @@ fn add_to_steps(steps: &mut [Step], at: Micros, part: &Addition) {
                 end_us: at + x.end_us,
                 ..x.clone()
             })),
-            Step::Added(_) | Step::TakenOut(..) | Step::Voiceovers(_) => {}
+            Step::Voiceovers(v) => v.extend(part.voiceovers.iter().map(|x| x.clone().later(at))),
+            Step::Added(_) | Step::TakenOut(..) => {}
         }
     }
 }
@@ -177,7 +178,8 @@ fn strip_from_steps(steps: &mut [Step], at: Micros) {
             }
             Step::Markers(m) => m.retain(|m| m.at_us < at),
             Step::Blurs(b) => b.retain(|b| b.start_us < at),
-            Step::Added(_) | Step::TakenOut(..) | Step::Voiceovers(_) => {}
+            Step::Voiceovers(v) => v.retain(|v| !v.is_from(at)),
+            Step::Added(_) | Step::TakenOut(..) => {}
         }
     }
 }
@@ -1602,7 +1604,8 @@ impl EditorWindow {
     /// Adds Visor recordings (folders) and video files at the end: they're
     /// copied in the background, then added as one step to undo. `reply`
     /// hears where each landed in source time, or why none was added.
-    /// Refused at once (with why) while exporting, finding pauses or adding.
+    /// Refused at once (with why) while exporting, finding pauses, adding or
+    /// recording a voiceover (a drop can come at any time).
     pub fn add_videos(&self, paths: Vec<PathBuf>, reply: Option<AddReply>) -> Result<(), String> {
         let refused = if paths.is_empty() {
             Some("Nothing to add.")
@@ -1612,6 +1615,8 @@ impl EditorWindow {
             Some("Wait for Remove pauses to finish, then add it.")
         } else if self.adding.borrow().is_some() {
             Some("Still adding the last one.")
+        } else if self.voiceover_active() {
+            Some("Finish the voiceover, then add it.")
         } else {
             None
         };
@@ -1734,8 +1739,7 @@ impl EditorWindow {
             .map(|t| t.file.as_str())
             .collect();
         for v in &project.voiceovers {
-            used.extend(v.voice.as_deref());
-            used.extend(v.camera.as_ref().map(|c| c.file.as_str()));
+            used.extend(v.files());
         }
         for name in self.added_files.borrow_mut().drain(..) {
             // Voiceovers' files may still be read by a job that outlives
@@ -2686,19 +2690,9 @@ impl EditorWindow {
         self.end_voiceover_playback();
     }
 
-    /// The next number free for voiceover files in the folder.
-    fn next_voiceover_number(&self) -> usize {
-        let taken = |n: usize| {
-            self.dir.join(format!("voice-{n}.m4a")).exists()
-                || self.dir.join(format!("vcam-{n}.mp4")).exists()
-        };
-        (1..).find(|&n| !taken(n)).unwrap_or(1)
-    }
-
     /// Record: a countdown, then the stretch plays (silent, at 1x) while
     /// the voice and camera record.
     fn start_voiceover(&self) {
-        let n = self.next_voiceover_number();
         let started = {
             let mut guard = self.vo.borrow_mut();
             let Some(vo) = guard.as_mut() else { return };
@@ -2714,6 +2708,28 @@ impl EditorWindow {
                     .set_vo_note("Choose a microphone or a camera to record from.".into());
                 return;
             }
+            // Its files' names are kept first: an agent's addition may be
+            // copying voiceovers in right now.
+            let (voice, camera) = (mic.is_some(), cam.is_some());
+            let n = match self
+                .project
+                .borrow()
+                .reserve_voiceover(&self.dir, voice, camera)
+            {
+                Ok(n) => n,
+                Err(e) => {
+                    self.ui
+                        .set_vo_note(format!("Couldn't start recording: {e}").into());
+                    return;
+                }
+            };
+            let names: Vec<String> = [
+                voice.then(|| visor_core::project::voice_file(n)),
+                camera.then(|| visor_core::project::voice_camera_file(n)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
             match visor_recorder::VoiceRecorder::start(&self.dir, n, mic, cam) {
                 Ok(mut r) => {
                     if let Some((_, m)) = &vo.mic {
@@ -2722,15 +2738,18 @@ impl EditorWindow {
                     if let Some((_, c)) = &vo.camera {
                         r.keep(Box::new(c.clone()));
                     }
-                    for name in [format!("voice-{n}.m4a"), format!("vcam-{n}.mp4")] {
-                        self.added_files.borrow_mut().push(name);
-                    }
+                    self.added_files.borrow_mut().extend(names);
                     vo.recorder = Some(r);
                     vo.preview = None;
                     vo.countdown = 3;
                     Ok(vo.from)
                 }
-                Err(e) => Err(format!("Couldn't start recording: {e:#}")),
+                Err(e) => {
+                    for name in names {
+                        let _ = std::fs::remove_file(self.dir.join(name));
+                    }
+                    Err(format!("Couldn't start recording: {e:#}"))
+                }
             }
         };
         let from = match started {
@@ -3270,6 +3289,16 @@ mod tests {
             width: 0.5,
             height: 0.5,
         };
+        let vo = |n: usize, start_us, end_us| visor_core::Voiceover {
+            pieces: vec![visor_core::VoicePiece {
+                start_us,
+                end_us,
+                file_us: 0,
+            }],
+            voice: Some(format!("voice-{n}.m4a")),
+            camera: None,
+            clip_sound: 0.25,
+        };
         let mut cut = EditList::full(20);
         cut.cut(5, 8);
         let before = || {
@@ -3279,6 +3308,8 @@ mod tests {
                 Step::Blurs(vec![blur(0, 20)]),
                 Step::Added(10),
                 Step::Edit(cut.clone()),
+                Step::Voiceovers(Vec::new()),
+                Step::Voiceovers(vec![vo(1, 15, 20)]),
             ]
         };
         let mut edit = EditList::full(10);
@@ -3289,6 +3320,7 @@ mod tests {
             edit,
             markers: vec![marker(4)],
             blurs: vec![blur(1, 3)],
+            voiceovers: vec![vo(2, 0, 4), vo(3, 5, 6)],
             size: None,
         };
         let mut steps = before();
@@ -3307,6 +3339,15 @@ mod tests {
         );
         let Step::Edit(e) = &steps[4] else { panic!() };
         assert_eq!(e.ranges(), [Range(0, 5), Range(8, 20), Range(22, 30)]);
+        // Its voiceovers after this recording's, also before there were any.
+        let Step::Voiceovers(v) = &steps[5] else {
+            panic!()
+        };
+        assert_eq!(*v, [vo(2, 20, 24), vo(3, 25, 26)]);
+        let Step::Voiceovers(v) = &steps[6] else {
+            panic!()
+        };
+        assert_eq!(*v, [vo(1, 15, 20), vo(2, 20, 24), vo(3, 25, 26)]);
 
         // A marker right at the end stays when the addition is undone.
         let mut end = vec![Step::Markers(vec![marker(20)])];
@@ -3322,6 +3363,7 @@ mod tests {
                 (Step::Markers(x), Step::Markers(y)) => assert_eq!(*x, y),
                 (Step::Blurs(x), Step::Blurs(y)) => assert_eq!(*x, y),
                 (Step::Added(x), Step::Added(y)) => assert_eq!(*x, y),
+                (Step::Voiceovers(x), Step::Voiceovers(y)) => assert_eq!(*x, y),
                 _ => panic!("steps changed kind"),
             }
         }
