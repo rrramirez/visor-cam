@@ -25,6 +25,12 @@ by a moment it plays, a removed stretch by a moment in it, a marker by its time 
 0.5 s, `MARKER_REACH`), a blur by a moment it covers or by `number`, its place in
 `get_recording`'s list (checked against the time when both are given).
 
+**Where new clips go.** `add_video` and `start_recording` with `folder` take `before_seconds`,
+which means what it does for `edit_clips` move: just before the clip playing at that moment
+(`place_before`). It never cuts a clip; to go inside one, an agent splits it there first.
+Without it they go last, whatever the user chose in the editor. A moment that's removed or past
+the end is refused, before anything is recorded or copied.
+
 **Reading.** `get_recording` (`recording_json`) gives the whole state: clips in play order,
 removed stretches and the clip each comes back next to (`EditList::removed`), markers, blurs
 (fractions of the frame), the camera bubble, thumbnail, speed, exports and whether the editor

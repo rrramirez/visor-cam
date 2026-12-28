@@ -72,15 +72,17 @@ Electron) and FFmpeg. See [DESIGN.md](DESIGN.md) for the architecture.
      frame. Click an edge, then **← →** move it a frame at a time (**⇧** for
      10). Dragging an edge onto the clip's other edge removes the clip.
    - **Record more** (**R**): forgot something? Record another piece with the
-     same screen, camera and mic; the editor comes back with it as the last
-     clip, ready to drag where it belongs.
-   - **Add video**: *Add video…* adds another Visor recording (from the
-     recent ones, or any folder) or video files (MP4, MOV, M4V, MKV, WebM)
-     at the end, as clips; or drop them on the editor. A recording comes as
-     you edited it, with its markers and blurs (not its voiceovers). They're copied in, and
-     **⌘Z** takes them out again. To start a recording from video files
-     instead, use *New from Video…* in the menu bar or "or start from a
-     video…" in the recorder.
+     same screen, camera and mic; the editor comes back with it as a clip at
+     the end or, with *At the playhead* chosen under the button, right where
+     the playhead was.
+   - **Add video**: *Add video…* adds another Visor recording (from the recent
+     ones, or any folder) or video files (MP4, MOV, M4V, MKV, WebM) as clips,
+     at the end or at the playhead (the same choice as for *Record more*, also
+     in this menu); or drop them on the editor. A recording comes as you edited
+     it, with its markers and blurs (not its voiceovers). They're copied in,
+     and **⌘Z** takes them out again. To start a recording from video files
+     instead, use *New from Video…* in the menu bar or "or start from a video…"
+     in the recorder.
    - **Voiceover**: *Record voiceover…* records your voice and/or camera
      while the selection (or from the playhead to the end) plays without
      its sound, after a countdown; Stop when done, Esc to throw it away.
@@ -156,6 +158,7 @@ visor stop --open-editor                     # ...and opens it for you to edit
 visor discard
 visor start --folder "$FOLDER"               # record more onto a stopped recording
 visor add intro.mp4 ~/Movies/Visor/Outro     # add videos or recordings at its end
+visor add intro.mp4 --before 0               # ...or before the clip at 0:00
 visor import phone.mov --name "App tour"     # start a recording from video files
 visor voiceover delete 1                     # delete a voiceover (as info lists them)
 visor remove 12 19.5                         # remove 0:12–0:19.5 (recorded time)

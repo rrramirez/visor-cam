@@ -86,6 +86,62 @@ fn copies_a_file_in_with_progress_and_can_be_cancelled() {
 }
 
 #[test]
+fn a_video_added_inside_a_clip_exports_there() {
+    use visor_media::import::prepare;
+    use visor_media::{ExportFormat, ExportOptions, export};
+    const S: u64 = 1_000_000;
+    let (dir, mut project) = project("add-inside", 2);
+    project.camera_overlay.visible = false;
+    let video = temp_dir("add-inside-from").join("v.mp4");
+    write_halves(&video, 640, 360, FPS);
+    let prepared = prepare(&dir, &project, std::slice::from_ref(&video)).unwrap();
+    prepared
+        .copy(&dir, &mut |_| {}, &AtomicBool::new(false))
+        .unwrap();
+    project.add_all(prepared.additions, Some(30 * FRAME_US));
+
+    let out = dir.join("out.mp4");
+    export(
+        &dir,
+        &project,
+        &out,
+        &ExportOptions::new(ExportFormat::Mp4),
+        &mut |_| {},
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let mut reader = visor_media::decode::VideoReader::open(
+        &out,
+        Some((ffmpeg_next::format::Pixel::YUV420P, 640, 360)),
+    )
+    .unwrap();
+    assert!(reader.duration().abs_diff(3 * S) < 100_000);
+    // Left and right of the frame shown at `t`.
+    let mut sides = |t: u64| {
+        reader.seek(t).unwrap();
+        let (_, f) = reader.frame_at(t).unwrap().unwrap();
+        let row = &f.data(0)[180 * f.stride(0)..];
+        (i32::from(row[160]), i32::from(row[480]))
+    };
+    let plain = |(l, r): (i32, i32), i: u64| {
+        let y = i32::from(luma(i));
+        (l - y).abs() < 12 && (r - y).abs() < 12
+    };
+    let mid = FRAME_US / 2;
+    // The recording's frames 0–29, the video, then frame 30 on.
+    let before = sides(29 * FRAME_US + mid);
+    assert!(plain(before, 29), "{before:?}");
+    for i in [30, 59] {
+        let (l, r) = sides(i * FRAME_US + mid);
+        assert!(l > 200 && r < 50, "frame {i}: {l} {r}");
+    }
+    let after = sides(60 * FRAME_US + mid);
+    assert!(plain(after, 30), "{after:?}");
+    cleanup(&dir);
+    cleanup(video.parent().unwrap());
+}
+
+#[test]
 fn adds_a_recording_and_a_phone_video_at_the_end() {
     use visor_core::{Blur, Marker, Range, Tracks};
     use visor_media::import::prepare;

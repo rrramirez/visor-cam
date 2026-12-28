@@ -9,14 +9,15 @@ the bubble there. Model in `visor-core` `project.rs`, recording in `visor-record
 
 ## How it works
 
-**Model.** `Project::voiceovers` is a list of `Voiceover { pieces, voice, camera,
-clip_sound }`. Each `VoicePiece { start_us, end_us, file_us }` is a stretch of *source* time
-and the time in the voiceover's files that plays there. A voiceover recorded across a clip
-boundary has several pieces, in the order they played (`EditList::play_span(from, len)`
-works them out: the kept ranges that play from `from` for `len`, with each one's offset).
-Source time means a voiceover belongs to the moments it was recorded over: moving a clip
-moves it, deleting part of a clip silences that part of it, bringing it back brings the
-voice back. Older projects have no `voiceovers` key, and none is written while it's empty.
+**Model.** `Project::voiceovers` is a list of `Voiceover { pieces, voice, camera, clip_sound
+}`. Each `VoicePiece { start_us, end_us, file_us }` is a stretch of *source* time and the time
+in the voiceover's files that plays there. A voiceover recorded across a clip boundary has
+several pieces, in the order they played (`EditList::play_span(from, len)` works them out: the
+kept ranges that play from `from` for `len`, with each one's offset). Source time means a
+voiceover belongs to the moments it was recorded over: moving a clip moves it, deleting part of
+a clip silences that part of it, bringing it back brings the voice back, and a clip added
+inside a stretch it covers pauses it: it goes on after the clip from where it was. Older
+projects have no `voiceovers` key, and none is written while it's empty.
 
 **Reading.** `Project::parts(TrackKind::Voice)` turns the pieces into `Part`s with
 `offset = file_us`, so the ordinary readers play them; where voiceovers overlap, the later

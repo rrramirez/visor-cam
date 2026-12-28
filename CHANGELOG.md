@@ -4,6 +4,11 @@ What's new in each version of Visor. The release script publishes the
 section for the version being released as its GitHub release notes, which
 is also what the update window shows.
 
+## Unreleased
+
+### New
+- **Record more or add video at the playhead:** choose *At the playhead* under *Record more* or in the *Add video…* menu, and the next piece goes right where the playhead is instead of at the end, cutting the clip there if it's in the middle of one. It works for files you drop on the editor too, and Visor remembers the choice. **⌘Z** after adding a video takes it out and makes the clip whole again; a take you discard leaves nothing cut. Agents can say where as well: `before_seconds` for `add_video` and `start_recording`, or `--before` for `visor add` and `visor start --folder`.
+
 ## 0.10.0
 
 ### New
