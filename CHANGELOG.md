@@ -4,7 +4,7 @@ What's new in each version of Visor. The release script publishes the
 section for the version being released as its GitHub release notes, which
 is also what the update window shows.
 
-## Unreleased
+## 0.10.0-rc.2
 
 ### New
 - **More room in the editor:** the side panel shows one tool at a time, picked from the icons on the right: *Clips* (cutting, adding, speed), *Voice*, *Transcript*, *Markers*, *Blur*, *Camera* and *Cover* (the thumbnail). Each gets the panel's whole height, and you can drag the panel wider; Visor remembers the width and the last tool you used. Undo and redo are at the top, and you rename a recording by clicking its name there.
@@ -23,6 +23,7 @@ is also what the update window shows.
 - **Voiceovers come with Add video:** a recording you add to another now brings its voiceovers, voice and camera, over the same moments and at the same *Clip sound*. They're listed after the recording's own, and **⌘Z** takes them out with the rest. Agents' `add_video` and `visor add` bring them too.
 
 ### Fixed
+- **Recording something that doesn't move:** a window or screen that stayed completely still while it was recorded came out with no picture. It's now recorded as it looked. The same goes for one that changed during a pause and then stayed still: the video goes on with how it looks now, not how it looked before the pause.
 - Keys edited the video behind the "Your video is ready" message: **⌫** deleted the selection, **C** cut, **R** started *Record more*. Only **Esc**, which closes it, does anything there now.
 - Keyboard shortcuts (**Space**, **C**, **⌘Z**) stopped working in the editor after changing the whole video's speed, until you clicked elsewhere.
 - A voiceover recorded over several clips could click where it went from one to the next and fall behind the picture, a little more with every clip. A few milliseconds of sound from the end of a take could also be heard at the start of what was recorded after it.
@@ -37,9 +38,6 @@ is also what the update window shows.
 - **Voiceover:** narrate a video after the fact. *Record voiceover…* in the editor records your voice, your camera or both while the selection (or, without one, from the playhead to the end) plays without its sound, after a 3-2-1 countdown; Stop when you're done, or Esc to throw it away. The voice plays over the video, whose own sound drops to a quarter under it (adjustable per voiceover with *Clip sound*, down to silent), and your camera shows in the bubble there, instead of any camera recorded with it. A voiceover stays with the moments it was recorded over when you move or delete clips. The Voiceovers section lists them, to jump to or delete, and **⌘Z** undoes them. Agents see them in `get_recording` and can delete one (`edit_voiceovers`, `visor voiceover delete`).
 - **Agents can finish a video:** besides recording and cutting, agents can now read everything about a recording (`get_recording`), split, move and bring back clips, add, rename and delete markers on a stopped recording, blur areas, set the name, speed, thumbnail and camera bubble, remove several stretches in one step, and export (`export_recording`, with your last export choices unless they say otherwise). If the recording is open in the editor, you see each change there and can undo it with **⌘Z**, and an export runs there, where you can cancel it. When an export in the editor is done (yours or an agent's), it says what it was made with (format, size and sound options). The command line has them too: `visor info`, `split`, `move`, `bring-back`, `marker`, `blur`, `set` and `export`.
 - **Recordings window:** all your recordings in one place, newest first, each with its thumbnail, date and length. Open it from the recorder's folder button or *Recordings…* in the menu bar. Double-click one to open it in the editor, click its name to rename it, show it in Finder or its exports, or select several and move them to the Trash. Recordings being recorded or open in an editor are marked, and stay out of the Trash. Agents can list recordings too: `list_recordings`, or `visor list`.
-
-### Fixed
-- **Recording something that doesn't move:** a window or screen that stayed completely still while it was recorded came out with no picture. It's now recorded as it looked. The same goes for one that changed during a pause and then stayed still: the video goes on with how it looks now, not how it looked before the pause.
 
 ## 0.9.1
 
