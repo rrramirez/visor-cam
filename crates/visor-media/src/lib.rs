@@ -9,6 +9,7 @@ pub mod decode;
 pub mod export;
 pub mod import;
 pub mod library;
+pub mod listen;
 pub mod player;
 pub mod preview;
 pub mod recover;
