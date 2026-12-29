@@ -41,7 +41,9 @@ subtitle rows).
 **Jobs.** `speech::transcribe` runs one at a time (`TURN`): each takes hundreds of MB and all the
 processor it gets. The model is loaded for each and dropped after. A job works on a copy of the
 project; `speech::keep` adds the result to the transcript as it is by then, unless what's recorded
-there is something else now (`same_sound`). Closing the editor cancels its job.
+there is something else now (`same_sound`). Two jobs can hear the same thing (an agent's, and the
+editor's opened meanwhile); what's covered already isn't added again. Closing the editor cancels its
+job.
 
 **Models.** `Model::Small` (Whisper small, 190 MB) and `Model::Accurate` (large-v3-turbo, 574 MB),
 quantized, from Hugging Face, in the data folder's `Visor/models`. Each file is pinned to a
@@ -53,10 +55,18 @@ or Preferences, never from an agent or the setting that transcribes new recordin
 text, not its index, as lines may have been added since. Transcribing everything again loses
 corrections (the editor asks first) and drops those steps.
 
+**Undo.** Undoing an addition or a voiceover leaves its lines in memory, so redo has them, but not in
+the file (`Transcript::kept`): every save of the project saves the transcript too if what's kept of
+it changed. Before something new is added at the end, what was undone there is forgotten
+(`forget_after`), as it would get the new one's times.
+
 ## Invariants
 
 - Nothing about a recording is sent anywhere; the only request is for the model's file.
-- Lines are stored in recorded time, never the video's: edits don't touch `transcript.json`.
+- Lines are stored in recorded time, never the video's: cuts, moves and speeds don't touch
+  `transcript.json`.
+- What's in `transcript.json` is of what's in `project.json`: lines left from something taken out would
+  show up on whatever is added there next.
 - `transcribe` listens to the original sound, not the edited video's, so what's cut and brought
   back has its lines.
 - The engine must not be running when the process ends (it crashes on macOS), so quitting cancels
@@ -73,6 +83,9 @@ corrections (the editor asks first) and drops those steps.
 - FFmpeg's stereo to mono makes sound that's the same on both sides louder; `Listener` averages the channels.
 - `GGML_NATIVE=OFF` (`.cargo/config.toml`): otherwise a build only runs on processors like the one
   it was built on. On x86 it needs AVX2, checked before loading (`can_run`).
+- `MACOSX_DEPLOYMENT_TARGET` (`.cargo/config.toml`) has to be the oldest macOS Visor runs on:
+  otherwise the engine is built for the build machine's, links a Metal class older ones lack, and
+  Visor doesn't even start there. `package-macos.sh` checks it.
 - In a language `ComboBox`, arrow keys change the choice at each press, so picking one doesn't
   start anything.
 
