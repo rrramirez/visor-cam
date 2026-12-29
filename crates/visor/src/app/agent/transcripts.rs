@@ -7,7 +7,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use visor_core::transcript::Placed;
 use visor_core::{Micros, Project, Transcript};
-use visor_speech::Heard;
+use visor_speech::{Heard, Language};
 
 use super::{App, Reply, agent_edits, arg, post, seconds, send};
 use crate::app::speech::{self, ModelState};
@@ -248,7 +248,7 @@ impl App {
             return;
         }
         let language = language.unwrap_or(t.language);
-        let hint = if again { None } else { t.heard };
+        let heard = if again { None } else { t.heard };
         self.copy_started(&dir);
         self.agent.borrow_mut().transcribing.push(dir.clone());
         speech::transcribe(
@@ -256,7 +256,10 @@ impl App {
             project.clone(),
             missing,
             model,
-            language.clone().or(hint),
+            Language {
+                picked: language.clone(),
+                heard,
+            },
             Arc::default(),
             |_| {},
             move |result| {

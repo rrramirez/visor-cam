@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
-use visor_speech::{Model, Said, Speech};
+use visor_speech::{Language, Model, Said, Speech};
 
 const RATE: u64 = visor_media::listen::LISTEN_RATE as u64;
 
@@ -25,7 +25,7 @@ fn wav(name: &str) -> Vec<f32> {
         .collect()
 }
 
-fn hear(speech: &mut Speech, sound: &[f32], language: &mut Option<String>) -> Vec<Said> {
+fn hear(speech: &mut Speech, sound: &[f32], language: &mut Language) -> Vec<Said> {
     let len = sound.len() as u64 * 1_000_000 / RATE;
     let mut read = |at: u64, len: u64| {
         let from = (at * RATE / 1_000_000) as usize;
@@ -60,7 +60,7 @@ fn english_and_spanish_are_heard_and_silence_isnt() {
     let mut speech = Speech::load(&models(), Model::Small).unwrap();
     let (en, es) = (wav("en.wav"), wav("es.wav"));
 
-    let mut language = None;
+    let mut language = Language::default();
     let lines = hear(&mut speech, &en, &mut language);
     for l in &lines {
         println!(
@@ -70,7 +70,7 @@ fn english_and_spanish_are_heard_and_silence_isnt() {
             l.text
         );
     }
-    assert_eq!(language.as_deref(), Some("en"));
+    assert_eq!(language.heard.as_deref(), Some("en"));
     let text = lines
         .iter()
         .map(|l| l.text.as_str())
@@ -83,7 +83,7 @@ fn english_and_spanish_are_heard_and_silence_isnt() {
     let mut sound = quiet(75);
     sound.extend(&es);
     sound.extend(quiet(20));
-    let mut language = None;
+    let mut language = Language::default();
     let lines = hear(&mut speech, &sound, &mut language);
     for l in &lines {
         println!(
@@ -93,12 +93,20 @@ fn english_and_spanish_are_heard_and_silence_isnt() {
             l.text
         );
     }
-    assert_eq!(language.as_deref(), Some("es"));
+    assert_eq!(language.heard.as_deref(), Some("es"));
     let first = lines[0].start as f64 / 1e6;
     assert!((74.7..76.0).contains(&first), "{first}");
     assert!(lines.last().unwrap().end <= 87_000_000);
 
-    let mut language = None;
+    // Another language than before is heard, not translated.
+    let mut language = Language {
+        picked: None,
+        heard: Some("en".into()),
+    };
+    let lines = hear(&mut speech, &es, &mut language);
+    assert!(lines[0].text.starts_with("Hola"), "{}", lines[0].text);
+
+    let mut language = Language::default();
     assert_eq!(hear(&mut speech, &quiet(20), &mut language), []);
-    assert_eq!(language, None);
+    assert_eq!(language, Language::default());
 }

@@ -9,7 +9,7 @@ use visor_core::transcript::{Line, Missing};
 use visor_core::{Micros, Project, Transcript};
 use visor_media::listen::Listener;
 
-use crate::{Said, Speech};
+use crate::{Language, Said, Speech};
 
 /// What was heard, to add to the project's transcript.
 #[derive(Debug, Default)]
@@ -35,22 +35,19 @@ impl Heard {
     }
 }
 
-/// Listens to `missing` of the project in `dir`, in `language` (detected
-/// from the first speech if `None`). `progress` goes from 0 to 1. Fails soon
+/// Listens to `missing` of the project in `dir`, each take and voiceover in
+/// its own language unless one is picked. `progress` goes from 0 to 1. Fails soon
 /// after `cancel` is set.
 pub fn transcribe(
     speech: &mut Speech,
     dir: &Path,
     project: &Project,
     missing: &Missing,
-    language: Option<String>,
+    mut language: Language,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f32),
 ) -> anyhow::Result<Heard> {
-    let mut heard = Heard {
-        language,
-        ..Heard::default()
-    };
+    let mut heard = Heard::default();
     let mut voices = Vec::new();
     for voice in &missing.voices {
         let (listener, len) = Listener::file(dir, voice)
@@ -64,7 +61,7 @@ pub fn transcribe(
         let said = speech.hear(
             range.len(),
             &mut |at, len| listener.read(range.0 + at, len),
-            &mut heard.language,
+            &mut language,
             cancel,
             &mut |at| progress((before + at) as f32 / total.max(1) as f32),
         )?;
@@ -90,5 +87,6 @@ pub fn transcribe(
         let lines = hear(&mut listener, Range(0, len), Some(voice))?;
         heard.voices.push((voice.clone(), lines));
     }
+    heard.language = language.picked.or(language.heard);
     Ok(heard)
 }

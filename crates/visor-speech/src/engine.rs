@@ -22,6 +22,34 @@ const BLOCK: Micros = 60_000_000;
 /// The longest stretch of speech to take as one, in seconds.
 const LONGEST_STRETCH: f32 = 25.0;
 
+/// How sure it has to be that something is in another language than what was
+/// heard before: a few words can sound like any.
+const SURE: f32 = 0.7;
+
+/// The language to listen for, as two-letter codes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Language {
+    /// The one the user picked; without it, each part's is detected.
+    pub picked: Option<String>,
+    /// The one most likely: heard before, or first.
+    pub heard: Option<String>,
+}
+
+impl Language {
+    /// The language of what sounds like `code`, `sure` from 0 to 1.
+    fn settle(&mut self, code: &str, sure: f32) -> String {
+        match &self.heard {
+            Some(heard) if sure < SURE => heard.clone(),
+            heard => {
+                if heard.is_none() {
+                    self.heard = Some(code.into());
+                }
+                code.into()
+            }
+        }
+    }
+}
+
 /// A loaded model. It takes some hundred MB, so it's best dropped once done.
 pub struct Speech {
     whisper: WhisperContext,
@@ -53,19 +81,21 @@ impl Speech {
     }
 
     /// What's said in `len` of sound, which `read` gives by when it starts
-    /// and for how long, at [`LISTEN_RATE`]. In `language` (a two-letter
-    /// code), which is set to what the first speech sounds like if `None`.
+    /// and for how long, at [`LISTEN_RATE`]. It's taken to be in one language,
+    /// which is told from the first speech unless one is picked: in another
+    /// language's, the engine translates.
     /// `progress` gets how far it is. Fails soon after `cancel` is set.
     pub fn hear(
         &mut self,
         len: Micros,
         read: &mut dyn FnMut(Micros, Micros) -> anyhow::Result<Vec<f32>>,
-        language: &mut Option<String>,
+        language: &mut Language,
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(Micros),
     ) -> anyhow::Result<Vec<Said>> {
         let rate = LISTEN_RATE as usize;
         let mut state = self.whisper.create_state()?;
+        let mut spoken = language.picked.clone();
         let mut words = Words::default();
         let mut pack = Pack::default();
         // Sound not looked through yet, or that speech may go on from, and
@@ -88,7 +118,10 @@ impl Speech {
                 }
                 let stretch = &sound[start..end];
                 if !pack.fits(stretch.len()) {
-                    self.hear_pack(&mut state, &pack, language, cancel, &mut words)?;
+                    if spoken.is_none() {
+                        spoken = self.language_of(&mut state, &pack, language)?;
+                    }
+                    self.hear_pack(&mut state, &pack, spoken.as_deref(), cancel, &mut words)?;
                     pack = Pack::default();
                     progress(((from + start) as u64) * 1_000_000 / rate as u64);
                 }
@@ -105,7 +138,10 @@ impl Speech {
             from += done;
         }
         if !pack.is_empty() {
-            self.hear_pack(&mut state, &pack, language, cancel, &mut words)?;
+            if spoken.is_none() {
+                spoken = self.language_of(&mut state, &pack, language)?;
+            }
+            self.hear_pack(&mut state, &pack, spoken.as_deref(), cancel, &mut words)?;
         }
         progress(len);
         Ok(lines(&words.finish()))
@@ -131,18 +167,31 @@ impl Speech {
         Ok(out)
     }
 
+    /// What language `pack` is in.
+    fn language_of(
+        &self,
+        state: &mut WhisperState,
+        pack: &Pack,
+        language: &mut Language,
+    ) -> anyhow::Result<Option<String>> {
+        let threads = threads() as usize;
+        state.pcm_to_mel(&pack.samples, threads)?;
+        let (id, sure) = state.lang_detect(0, threads)?;
+        let sure = sure.get(id as usize).copied().unwrap_or_default();
+        Ok(whisper_rs::get_lang_str(id).map(|code| language.settle(code, sure)))
+    }
+
     fn hear_pack(
         &self,
         state: &mut WhisperState,
         pack: &Pack,
-        language: &mut Option<String>,
+        language: Option<&str>,
         cancel: &AtomicBool,
         words: &mut Words,
     ) -> anyhow::Result<()> {
         check(cancel)?;
-        let spoken = language.clone();
         let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-        p.set_language(spoken.as_deref());
+        p.set_language(language);
         p.set_n_threads(threads());
         p.set_token_timestamps(true);
         p.set_suppress_nst(true);
@@ -161,10 +210,6 @@ impl Speech {
         let result = state.full(p, &pack.samples);
         check(cancel)?;
         result.context("could not listen to the recording")?;
-        if language.is_none() {
-            *language =
-                whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_owned);
-        }
         let end = self.whisper.token_eot();
         for segment in state.as_iter() {
             let tokens = (0..segment.n_tokens()).filter_map(|i| segment.get_token(i));
@@ -230,4 +275,19 @@ pub fn languages() -> Vec<(&'static str, String)> {
         .collect();
     all.sort_by(|a, b| a.1.cmp(&b.1));
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_few_unclear_words_are_in_the_language_heard_before() {
+        let mut l = Language::default();
+        assert_eq!(l.settle("en", 0.4), "en");
+        assert_eq!(l.settle("cy", 0.5), "en");
+        assert_eq!(l.settle("es", 0.95), "es");
+        // What most of it is in stays the likely one.
+        assert_eq!(l.heard.as_deref(), Some("en"));
+    }
 }

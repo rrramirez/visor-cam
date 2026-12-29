@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use slint::{Model as _, ModelRc, VecModel};
 use visor_core::transcript::{Missing, Placed};
 use visor_core::{Micros, Project, Transcript};
-use visor_speech::Heard;
+use visor_speech::{Heard, Language};
 
 use super::{EditorWindow, Step};
 use crate::app::speech::{self, ModelState};
@@ -249,16 +249,18 @@ impl EditorWindow {
     fn start_transcribing(&self) {
         let project = self.project.borrow().clone();
         let again = self.section.borrow().again;
-        let (missing, language) = {
+        let (missing, heard) = {
             let t = self.transcript.borrow();
             if again {
                 (Transcript::default().missing(&project), None)
             } else {
-                // What's added is most likely in the language of the rest.
                 (t.missing(&project), t.heard.clone())
             }
         };
-        let language = self.language.borrow().clone().or(language);
+        let language = Language {
+            picked: self.language.borrow().clone(),
+            heard,
+        };
         if missing.is_empty() {
             return;
         }

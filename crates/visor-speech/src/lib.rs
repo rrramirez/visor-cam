@@ -12,7 +12,7 @@ pub mod models;
 mod packs;
 mod transcribe;
 
-pub use engine::{Speech, languages};
+pub use engine::{Language, Speech, languages};
 pub use lines::Said;
 pub use models::Model;
 pub use transcribe::{Heard, transcribe};

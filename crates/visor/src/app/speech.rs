@@ -9,7 +9,7 @@ use std::time::Duration;
 use slint::{Model as _, ModelRc, SharedString, VecModel};
 use visor_core::transcript::Missing;
 use visor_core::{Project, Transcript};
-use visor_speech::{Heard, Model, Speech};
+use visor_speech::{Heard, Language, Model, Speech};
 
 use super::{App, post};
 use crate::util;
@@ -51,7 +51,7 @@ pub fn transcribe(
     project: Project,
     missing: Missing,
     model: Model,
-    language: Option<String>,
+    language: Language,
     cancel: Arc<AtomicBool>,
     mut progress: impl FnMut(u32) + Send + 'static,
     done: impl FnOnce(Result<Heard, String>) + Send + 'static,
