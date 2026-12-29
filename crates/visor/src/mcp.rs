@@ -244,19 +244,20 @@ fn tool_list() -> Value {
         },
         {
             "name": "get_recording",
-            "description": "Everything about a recording, to find your way around it before changing it: its name, lengths, speed and frame size; its clips in the order they play (recorded start and end seconds); what's removed and which clip it comes back next to; markers; blurs (x, y, width, height as fractions of the frame); the camera bubble; the thumbnail frame; voiceovers (number, the recorded stretches they cover, whether they have a voice and a camera, and how loud the video plays under them); its exports; and whether it's open in the editor. Times are recorded seconds, as all tools use them.",
+            "description": "Everything about a recording, to find your way around it before changing it: its name, lengths (kept_seconds is recorded time, video_seconds how long the video plays), speed and frame size; its clips in the order they play (recorded start and end seconds) and, in the same order, clip_speeds (1 is normal; the whole recording's speed multiplies them); what's removed and which clip it comes back next to; markers; blurs (x, y, width, height as fractions of the frame); the camera bubble; the thumbnail frame; voiceovers (number, the recorded stretches they cover, whether they have a voice and a camera, and how loud the video plays under them); its exports; and whether it's open in the editor. Times are recorded seconds, as all tools use them.",
             "inputSchema": {"type": "object", "properties": {"folder": folder_schema()}},
             "annotations": {"readOnlyHint": true},
         },
         {
             "name": "edit_clips",
-            "description": "Changes a recording's clips, by recorded time: split cuts the clip playing at at_seconds in two there; move plays the clip at at_seconds just before the clip at before_seconds (or last, without before_seconds); bring_back puts back the removed stretch at at_seconds, next to the clip it was removed from. Returns the recording as get_recording does. Shows in the editor if it's open, where the user can undo it.",
+            "description": "Changes a recording's clips, by recorded time: split cuts the clip playing at at_seconds in two there; move plays the clip at at_seconds just before the clip at before_seconds (or last, without before_seconds); bring_back puts back the removed stretch at at_seconds, next to the clip it was removed from; speed plays the clip at at_seconds at speed times normal (split first to speed up only a part), on top of the whole recording's speed (set_recording), with speech keeping its pitch and a voiceover already over it following. Returns the recording as get_recording does. Shows in the editor if it's open, where the user can undo it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["split", "move", "bring_back"]},
+                    "action": {"type": "string", "enum": ["split", "move", "bring_back", "speed"]},
                     "at_seconds": {"type": "number"},
                     "before_seconds": {"type": "number", "description": "move only: the clip to play before. Left out: last."},
+                    "speed": {"type": "number", "minimum": 0.5, "maximum": 2, "multipleOf": 0.25, "description": "speed only: 1 is normal."},
                     "folder": folder_schema(),
                 },
                 "required": ["action", "at_seconds"],
@@ -311,12 +312,12 @@ fn tool_list() -> Value {
         },
         {
             "name": "set_recording",
-            "description": "Sets a recording's name (its folder follows), speed (0.5 to 2; speech keeps its pitch), thumbnail frame (thumbnail_seconds, a kept moment; null for the first kept frame) and camera bubble (visible; shape circle or rounded; x and y of its top-left corner as fractions of the frame's width and height; size as a fraction of the frame's width; mirror). Only what's given changes. Returns the recording as get_recording does.",
+            "description": "Sets a recording's name (its folder follows), speed (0.5 to 2 in steps of 0.25, multiplied by each clip's own; speech keeps its pitch), thumbnail frame (thumbnail_seconds, a kept moment; null for the first kept frame) and camera bubble (visible; shape circle or rounded; x and y of its top-left corner as fractions of the frame's width and height; size as a fraction of the frame's width; mirror). Only what's given changes. Returns the recording as get_recording does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "name": {"type": "string"},
-                    "speed": {"type": "number", "minimum": 0.5, "maximum": 2},
+                    "speed": {"type": "number", "minimum": 0.5, "maximum": 2, "multipleOf": 0.25},
                     "thumbnail_seconds": {"type": ["number", "null"]},
                     "bubble": {
                         "type": "object",
