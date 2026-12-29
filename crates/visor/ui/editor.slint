@@ -1314,7 +1314,7 @@ export component Editor inherits Window {
                                 }
                                 SpeedRow {
                                     speed <=> root.speed;
-                                    released => { root.speed-changed(); }
+                                    released => { root.speed-changed(); keys.focus(); }
                                 }
                                 HorizontalLayout {
                                     spacing: 6px;
@@ -1329,7 +1329,7 @@ export component Editor inherits Window {
                                         horizontal-stretch: 0;
                                         text: "Reset";
                                         font-size: Theme.font-small;
-                                        clicked => { root.speed = 1; root.speed-changed(); }
+                                        clicked => { root.speed = 1; root.speed-changed(); keys.focus(); }
                                     }
                                 }
                             }
