@@ -1047,7 +1047,7 @@ impl EditorWindow {
             cancel.store(true, Ordering::Relaxed);
         }
         // A line being corrected is kept, as when clicking elsewhere.
-        self.ui.invoke_finish_correcting(true);
+        self.finish_correcting();
         self.stop_transcribing();
         if let Some(job) = self.adding.take() {
             job.cancel.store(true, Ordering::SeqCst);
@@ -1727,6 +1727,7 @@ impl EditorWindow {
     }
 
     fn undo_redo(&self, undo: bool) {
+        self.finish_correcting();
         let (from, to) = if undo {
             (&self.undo, &self.redo)
         } else {
@@ -2133,7 +2134,7 @@ impl EditorWindow {
             *self.save_error.borrow_mut() = Some(e.to_string());
         }
         // Undoing can take out something that was transcribed, or put it back.
-        self.save_transcript();
+        let _ = self.save_transcript();
     }
 
     fn refresh_edit_ui(&self) {
@@ -2510,6 +2511,7 @@ impl EditorWindow {
         if self.export.borrow().is_some() || self.adding.borrow().is_some() {
             return Err("Busy".into());
         }
+        self.finish_correcting();
         self.control().pause();
         let (options, _) = choice.options();
         let project = self.project.borrow().clone();

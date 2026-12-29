@@ -195,4 +195,19 @@ fn selected_transcript_lines_take_the_keys_that_act_on_them() {
     update_timers_and_animations();
     assert_eq!(done.take(), ["correct"]);
     assert_eq!(ui.get_tr_editing(), -1);
+
+    // Before the lines are used or change, what's typed so far is kept.
+    press(&ui, Key::Return); // out of the field
+    done.take();
+    press(&ui, Key::Return);
+    press(&ui, "y");
+    ui.invoke_finish_correcting(true);
+    assert_eq!(done.take(), ["correct"]);
+    // Given up with Escape, it isn't.
+    press(&ui, Key::Return); // out of the field
+    done.take();
+    press(&ui, Key::Return);
+    press(&ui, "z");
+    press(&ui, Key::Escape);
+    assert_eq!(done.take(), [""; 0]);
 }

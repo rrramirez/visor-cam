@@ -190,6 +190,7 @@ impl EditorWindow {
         let w = self.weak_self();
         ui.on_transcript_text(move || {
             w.upgrade().map_or_else(Default::default, |e| {
+                e.finish_correcting();
                 let t = e.transcript.borrow();
                 t.text(&e.section.borrow().placed).into()
             })
@@ -377,6 +378,7 @@ impl EditorWindow {
         language: Option<String>,
         again: bool,
     ) -> Result<(), String> {
+        self.finish_correcting();
         {
             let project = self.project.borrow();
             let mut t = self.transcript.borrow_mut();
@@ -389,10 +391,10 @@ impl EditorWindow {
                 steps.borrow_mut().retain(|s| !matches!(s, Step::Line(..)));
             }
         }
-        self.save_transcript();
         self.section.borrow_mut().note.clear();
+        let saved = self.save_transcript();
         self.refresh_edit_ui();
-        Ok(())
+        saved
     }
 
     /// An agent had it transcribed in the background, and that failed.
@@ -525,8 +527,20 @@ impl EditorWindow {
         });
     }
 
+    /// Keeps the correction being typed, if one is, before the lines change
+    /// or are used.
+    pub(super) fn finish_correcting(&self) {
+        self.ui.invoke_finish_correcting(true);
+    }
+
     /// Lists the lines as they now play.
     pub(super) fn show_transcript(&self) {
+        if self.ui.get_tr_editing() >= 0 {
+            let now = self.transcript.borrow().placed(&self.project.borrow());
+            if self.section.borrow().placed != now {
+                self.finish_correcting();
+            }
+        }
         let project = self.project.borrow();
         let t = self.transcript.borrow();
         let placed = t.placed(&project);
@@ -629,7 +643,7 @@ impl EditorWindow {
         }
         self.undo.borrow_mut().push(step);
         self.redo.borrow_mut().clear();
-        self.save_transcript();
+        let _ = self.save_transcript();
         self.refresh_edit_ui();
         true
     }
@@ -646,7 +660,7 @@ impl EditorWindow {
             .transcript
             .borrow_mut()
             .set_text(voice.as_deref(), start, text, edited);
-        self.save_transcript();
+        let _ = self.save_transcript();
         self.refresh_edit_ui();
         was.map(|(text, edited)| Step::Line(voice, start, text, edited))
     }
@@ -659,19 +673,24 @@ impl EditorWindow {
     }
 
     /// Saves what of the transcript goes with the project as it is, if that
-    /// changed.
-    pub(super) fn save_transcript(&self) {
+    /// changed. If that fails, the section says so too.
+    pub(super) fn save_transcript(&self) -> Result<(), String> {
         let project = self.project.borrow();
         let kept = self.transcript.borrow().kept(&project);
         if kept == *self.saved_transcript.borrow() {
-            return;
+            return Ok(());
         }
         match kept.save(&self.dir, &project) {
-            Ok(()) => *self.saved_transcript.borrow_mut() = kept,
+            Ok(()) => {
+                *self.saved_transcript.borrow_mut() = kept;
+                Ok(())
+            }
             Err(e) => {
                 tracing::error!("saving the transcript failed: {e}");
-                self.section.borrow_mut().note = format!("Couldn't save the transcript: {e}");
+                let why = format!("Couldn't save the transcript: {e}");
+                self.section.borrow_mut().note = why.clone();
                 *self.save_error.borrow_mut() = Some(e.to_string());
+                Err(why)
             }
         }
     }

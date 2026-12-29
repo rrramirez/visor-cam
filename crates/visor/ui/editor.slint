@@ -673,6 +673,10 @@ export component Editor inherits Window {
     callback delete-lines();
     callback correct-line(int, string);
     callback transcript-text() -> string;
+    function start-correcting(line: int) {
+        root.tr-draft = root.tr-lines[line].text;
+        root.tr-editing = line;
+    }
     public function finish-correcting(keep: bool) {
         if (root.tr-editing >= 0) {
             root.tr-correcting = root.tr-editing;
@@ -811,7 +815,7 @@ export component Editor inherits Window {
                 if (event.text == Key.Backspace || event.text == Key.Delete) { root.delete-lines(); return accept; }
                 if (event.text == Key.UpArrow) { root.step-line(-1, event.modifiers.shift); return accept; }
                 if (event.text == Key.DownArrow) { root.step-line(1, event.modifiers.shift); return accept; }
-                if (event.text == Key.Return && root.tr-one >= 0) { root.tr-editing = root.tr-one; return accept; }
+                if (event.text == Key.Return && root.tr-one >= 0) { root.start-correcting(root.tr-one); return accept; }
                 if (event.text == Key.Escape) { root.clear-lines(); return accept; }
             }
             if (event.text == Key.Backspace || event.text == Key.Delete) { root.delete-selection(); return accept; }
@@ -1365,7 +1369,7 @@ export component Editor inherits Window {
                                                     root.pick-line(i, self.shift, self.toggle);
                                                     keys.focus();
                                                 }
-                                                double-clicked => { root.tr-editing = i; }
+                                                double-clicked => { root.start-correcting(i); }
                                             }
                                             words := Text {
                                                 visible: !line.editing;
@@ -1381,9 +1385,10 @@ export component Editor inherits Window {
                                                 x: 44px;
                                                 width: parent.width - 54px;
                                                 height: 32px;
-                                                text: l.text;
+                                                // Scrolled out of view and back, it goes on where it was.
+                                                text: root.tr-draft;
                                                 font-size: 12px;
-                                                init => { root.tr-draft = l.text; self.focus(); }
+                                                init => { self.focus(); }
                                                 edited(text) => { root.tr-draft = text; }
                                                 accepted => {
                                                     root.finish-correcting(true);
@@ -1441,6 +1446,7 @@ export component Editor inherits Window {
                                         icon: Icons.refresh;
                                         font-size: Theme.font-small;
                                         clicked => {
+                                            root.finish-correcting(true);
                                             if (root.tr-corrected > 0) { root.tr-sure = true; } else { root.transcribe-again(); }
                                             keys.focus();
                                         }
