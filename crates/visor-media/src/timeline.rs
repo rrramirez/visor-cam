@@ -372,6 +372,18 @@ mod tests {
         }
         assert!(loud(15));
         assert!(!loud(5) && loud(12));
+        // Likewise a recording's own sound, before a take without any.
+        let parts = [
+            part(0, 1_000_000, Some("voice-1.m4a")),
+            part(1_000_000, 9_000_000, None),
+        ];
+        let reader = AudioReader::open_parts(&dir, &parts).unwrap();
+        let mut mix = AudioMix::with_duck(vec![(reader, true)], None);
+        let mut loud = |tenths: i64| {
+            let read = mix.read(tenths * rate / 10, 4_800).unwrap();
+            read.iter().any(|s| s.abs() > 0.1)
+        };
+        assert!(loud(2) && !loud(80) && loud(5));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
