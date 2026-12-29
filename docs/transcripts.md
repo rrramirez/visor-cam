@@ -87,6 +87,8 @@ it changed. Before something new is added at the end, what was undone there is f
   otherwise the engine is built for the build machine's, links a Metal class older ones lack, and
   Visor doesn't even start there. `package-macos.sh` checks it. The checks of the
   running macOS this turns on call into clang's runtime, which `visor-speech/build.rs` links.
+- On Windows, Visor links the C runtime in (`+crt-static`), so the engine must too:
+  `CMAKE_MSVC_RUNTIME_LIBRARY` in `windows.yml`. CMake variables in the environment reach its build.
 - In a language `ComboBox`, arrow keys change the choice at each press, so picking one doesn't
   start anything.
 
