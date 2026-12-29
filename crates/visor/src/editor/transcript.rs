@@ -362,6 +362,7 @@ impl EditorWindow {
         {
             let mut s = self.section.borrow_mut();
             s.then_transcribe = !other;
+            s.ask_after = false;
             if other {
                 s.note = OTHER_MODEL.into();
             }
@@ -554,6 +555,7 @@ impl EditorWindow {
     pub(super) fn cancel_transcribing(&self) {
         let (running, waiting) = {
             let mut s = self.section.borrow_mut();
+            s.ask_after = false;
             (s.running.clone(), std::mem::take(&mut s.then_transcribe))
         };
         if let Some(cancel) = running {

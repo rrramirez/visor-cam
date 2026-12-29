@@ -333,6 +333,39 @@ fn escape_gives_the_old_name_back() {
 }
 
 #[test]
+fn renaming_starts_from_the_name_shown_and_ends_with_tab() {
+    let (ui, done) = editor();
+    let titles = Rc::new(RefCell::new(Vec::new()));
+    let t = titles.clone();
+    ui.on_title_edited(move |title| t.borrow_mut().push(title.to_string()));
+    ui.set_project_title("Demo".into());
+    ui.invoke_focus_name();
+    press(&ui, Key::Return);
+    // Renamed elsewhere meanwhile: in the Recordings window, say.
+    ui.set_project_title("Library".into());
+    ui.invoke_focus_name();
+    press(&ui, Key::RightArrow);
+    press(&ui, "x");
+    assert_eq!(titles.take(), ["Libraryx"]);
+    press(&ui, Key::Tab);
+    press(&ui, " ");
+    assert_eq!(done.take(), ["play"]);
+    // Nor does a marker's name leave it open.
+    ui.set_tool(3);
+    ui.set_markers(slint::ModelRc::new(slint::VecModel::from(vec![
+        crate::MarkerMark::default(),
+    ])));
+    ui.invoke_focus_name();
+    update_timers_and_animations();
+    assert!(ui.get_renaming());
+    ui.set_focus_marker(0);
+    update_timers_and_animations();
+    press(&ui, "y");
+    assert_eq!(done.take(), ["rename"]);
+    assert!(!ui.get_renaming());
+}
+
+#[test]
 fn a_name_being_typed_goes_on_after_switching_apps() {
     let (ui, done) = editor();
     ui.invoke_focus_name();

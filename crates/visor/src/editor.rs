@@ -2497,7 +2497,10 @@ impl EditorWindow {
         if self.export_after.get().is_some() || self.voiceover_active() {
             return;
         }
-        if choice.waits_for_transcript(&self.project.borrow(), &self.transcript.borrow()) {
+        // Also for one being made again, which replaces these lines.
+        let waits = choice.waits_for_transcript(&self.project.borrow(), &self.transcript.borrow())
+            || (choice.subtitles && choice.format != 3 && self.transcribing());
+        if waits {
             self.export_once_transcribed(choice);
         } else if let Err(e) = self.export_with(choice, None) {
             self.ui.set_export_done(false);

@@ -785,13 +785,15 @@ export component Editor inherits Window {
     // The selected clip's own speed.
     callback clip-speed-changed(float);
     callback title-edited(string);
-    property <bool> renaming;
+    out property <bool> renaming;
     property <string> old-name;
     // Puts the cursor in the name field with the name selected, so typing
     // replaces it (a fresh recording's editor starts there).
     public function focus-name() {
         root.old-name = root.project-title;
         root.renaming = true;
+        // It can have been renamed elsewhere since.
+        name-edit.text = root.project-title;
         name-edit.focus();
         name-edit.select-all();
     }
@@ -1010,6 +1012,7 @@ export component Editor inherits Window {
                                 keys.focus();
                                 return accept;
                             }
+                            if (event.text == Key.Tab || event.text == Key.Backtab) { keys.focus(); return accept; }
                             reject
                         }
                         // Leaving it blank keeps the last name.
@@ -1566,12 +1569,14 @@ export component Editor inherits Window {
                                         placeholder-text: "Name it";
                                         edited(text) => { root.rename-marker(i, text); }
                                         accepted => { keys.focus(); }
+                                        changed has-focus => { if (self.has-focus) { root.renaming = false; } }
                                         property <bool> wanted: root.focus-marker == i;
                                         init => { self.take-focus(); }
                                         changed wanted => { self.take-focus(); }
                                         function take-focus() {
                                             if (self.wanted) {
                                                 root.focus-marker = -1;
+                                                root.renaming = false;
                                                 self.focus();
                                             }
                                         }
@@ -1826,7 +1831,7 @@ export component Editor inherits Window {
                                                 // Scrolled out of view and back, it goes on where it was.
                                                 text: root.tr-draft;
                                                 font-size: 12px;
-                                                init => { self.focus(); }
+                                                init => { root.renaming = false; self.focus(); }
                                                 edited(text) => { root.tr-draft = text; }
                                                 accepted => {
                                                     root.finish-correcting(true);
@@ -1842,6 +1847,7 @@ export component Editor inherits Window {
                                                 }
                                                 // Clicking elsewhere keeps what was typed.
                                                 changed has-focus => {
+                                                    if (self.has-focus) { root.renaming = false; }
                                                     if (!self.has-focus && root.tr-editing == i) {
                                                         root.finish-correcting(true);
                                                     }
@@ -1918,6 +1924,7 @@ export component Editor inherits Window {
                                     current-index: root.tr-language;
                                     enabled: root.tr-stage < 2;
                                     selected => { root.tr-language-chosen(self.current-index); }
+                                    changed has-focus => { if (self.has-focus) { root.renaming = false; } }
                                     // Picking one replaces the binding above.
                                     property <int> language: root.tr-language;
                                     changed language => { self.current-index = self.language; }

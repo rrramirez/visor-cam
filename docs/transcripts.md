@@ -56,7 +56,7 @@ it's up, it says why and offers to try again; once put away it doesn't come back
 
 **Export with subtitles.** If they're wanted and something isn't transcribed
 (`ExportChoice::waits_for_transcript`, which ignores gaps under a second as the *Transcribe the
-rest* note does), the choice waits in `export_after` while the recording is transcribed, downloading
+rest* note does), or it's being transcribed again, the choice waits in `export_after` while the recording is transcribed, downloading
 the model first if it has to; then the export starts. To the rest of the editor it's an export
 already: `exporting` is set, `is_busy` is true and an agent's export is refused. *Cancel* stops
 both, *Not now* goes back to the export's choices, and a failure says why instead of exporting
