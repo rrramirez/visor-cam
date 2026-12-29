@@ -108,8 +108,13 @@ impl Transcript {
         Some(t)
     }
 
-    pub fn save(&self, dir: &Path) -> io::Result<()> {
-        write_whole(dir, TRANSCRIPT_FILE, &serde_json::to_vec_pretty(self)?)
+    /// Saves it beside `project`, without what that no longer has: an
+    /// addition that was undone can be redone, but only until the editor
+    /// closes.
+    pub fn save(&self, dir: &Path, project: &Project) -> io::Result<()> {
+        let mut kept = self.clone();
+        kept.forget_gone(project);
+        write_whole(dir, TRANSCRIPT_FILE, &serde_json::to_vec_pretty(&kept)?)
     }
 
     /// Whether anything has been listened to.
@@ -217,6 +222,30 @@ impl Transcript {
             }
             _ => false,
         }
+    }
+
+    /// Sets the text of the line that starts at `start` (in `voice`'s file,
+    /// if it's a voiceover's), corrected or as heard, and gives what it was:
+    /// for undoing a correction, whatever became of the other lines.
+    pub fn set_text(
+        &mut self,
+        voice: Option<&str>,
+        start: Micros,
+        text: String,
+        edited: bool,
+    ) -> Option<(String, bool)> {
+        let l = self
+            .lines
+            .iter_mut()
+            .find(|l| l.voice.as_deref() == voice && l.start_us == start)?;
+        let was = (std::mem::replace(&mut l.text, text), l.edited);
+        l.edited = edited;
+        Some(was)
+    }
+
+    /// How many lines were corrected by hand.
+    pub fn corrected(&self) -> usize {
+        self.lines.iter().filter(|l| l.edited).count()
     }
 
     /// The lines that play in the edited video, in order. One that's partly
@@ -731,6 +760,22 @@ mod tests {
     }
 
     #[test]
+    fn a_correction_is_undone_whatever_became_of_the_others() {
+        let (_, mut t) = demo();
+        t.correct(1, "Corrected");
+        assert_eq!(t.corrected(), 1);
+        let (start, heard) = (t.lines[1].start_us, "This is the first step,");
+        t.lines.remove(0);
+        let was = t.set_text(None, start, heard.into(), false);
+        assert_eq!(was, Some(("Corrected".into(), true)));
+        assert_eq!((t.lines[0].text.as_str(), t.corrected()), (heard, 0));
+        assert_eq!(
+            t.set_text(Some("voice-1.m4a"), start, "x".into(), true),
+            None
+        );
+    }
+
+    #[test]
     fn phrases_are_found_across_lines() {
         let (p, t) = demo();
         let placed = t.placed(&p);
@@ -782,15 +827,18 @@ mod tests {
         let (p, mut t) = demo();
         assert_eq!(Transcript::load(&dir, &p), None);
         t.heard = Some("en".into());
-        t.save(&dir).unwrap();
+        t.save(&dir, &p).unwrap();
         assert_eq!(Transcript::load(&dir, &p), Some(t.clone()));
         // Lines that can't be are dropped, one from a newer Visor isn't read.
         t.lines.push(line(3 * S, 3 * S, "no time"));
         t.lines.push(line(30 * S, 31 * S, "past the end"));
-        t.save(&dir).unwrap();
+        t.save(&dir, &p).unwrap();
+        // Not even saved: an older Visor may add something there.
+        let saved = fs::read_to_string(dir.join(TRANSCRIPT_FILE)).unwrap();
+        assert!(!saved.contains("past the end"));
         assert_eq!(Transcript::load(&dir, &p).unwrap().lines.len(), 4);
         t.version = 99;
-        t.save(&dir).unwrap();
+        t.save(&dir, &p).unwrap();
         assert_eq!(Transcript::load(&dir, &p), None);
         fs::write(dir.join(TRANSCRIPT_FILE), "{").unwrap();
         assert_eq!(Transcript::load(&dir, &p), None);

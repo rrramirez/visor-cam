@@ -35,6 +35,7 @@ use crate::{
 mod agent;
 mod agent_edits;
 mod recordings;
+pub mod speech;
 
 /// Work waiting for startup to finish (see `App::when_ready`).
 type Deferred = Box<dyn FnOnce(&App)>;
@@ -92,6 +93,7 @@ pub struct App {
     /// Quit once this start (cancelled by quitting) has resolved.
     quit_after_start: std::cell::Cell<Option<u64>>,
     agent: RefCell<agent::AgentState>,
+    speech: RefCell<speech::SpeechState>,
     /// The stopped recording that the next start records more onto, or
     /// that is being recorded onto (see `record_more`). Its editor is
     /// hidden meanwhile.
@@ -213,6 +215,7 @@ impl App {
             quit_pending: std::cell::Cell::new(false),
             quit_after_start: std::cell::Cell::new(None),
             agent: RefCell::default(),
+            speech: RefCell::default(),
             more: RefCell::default(),
             more_place: std::cell::Cell::default(),
             more_cancelled: RefCell::default(),
@@ -550,6 +553,8 @@ impl App {
             }
             _ => {}
         }
+        self.cancel_download();
+        speech::stop_all();
         let _ = slint::quit_event_loop();
     }
 
@@ -2083,6 +2088,10 @@ impl App {
             let Ok(ui) = Preferences::new() else { return };
             ui.set_version(env!("CARGO_PKG_VERSION").into());
             ui.on_changed(|| app().preferences_changed());
+            let model = || app().settings.borrow().speech_model();
+            ui.on_download_model(move || app().download_model(model()));
+            ui.on_cancel_download(|| app().cancel_download());
+            ui.on_delete_model(move || app().delete_model(model()));
             ui.on_choose_folder(|| {
                 let app = app();
                 let current = app.settings.borrow().save_dir.clone();
@@ -2121,6 +2130,8 @@ impl App {
             ui.set_export_format(s.export_format);
             ui.set_shortcuts(s.shortcuts);
             ui.set_agent_control(s.agent_control);
+            ui.set_transcribe_new(s.transcribe_new);
+            self.sync_speech_preferences();
             ui.set_updates_available(self.updater.is_some());
             ui.set_release_candidates(s.wants_release_candidates());
             ui.set_mcp_command(crate::cli::mcp_command().into());
@@ -2159,6 +2170,8 @@ impl App {
             s.countdown_secs = [0, 3, 5][ui.get_countdown_index().clamp(0, 2) as usize];
             s.show_cursor = ui.get_show_cursor();
             s.export_format = ui.get_export_format();
+            s.accurate_transcripts = ui.get_model() == 1;
+            s.transcribe_new = ui.get_transcribe_new();
             if s.agent_control != ui.get_agent_control() {
                 s.agent_control = ui.get_agent_control();
                 tracing::info!(on = s.agent_control, "agent control");
@@ -2179,6 +2192,7 @@ impl App {
             self.settings.borrow().save();
             self.apply_shortcuts();
         }
+        self.speech_changed();
         self.update_hint();
     }
 }

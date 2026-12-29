@@ -1,4 +1,4 @@
-import { ComboBox, Switch, Slider, ProgressIndicator, ScrollView, LineEdit } from "std-widgets.slint";
+import { ComboBox, Switch, Slider, ProgressIndicator, ScrollView, ListView, LineEdit } from "std-widgets.slint";
 import { Theme, Glyph, Icons } from "theme.slint";
 import { IconButton, PillButton, SectionLabel, Card, CollapsibleSection, LevelMeter } from "widgets.slint";
 
@@ -96,6 +96,15 @@ export struct VoiceBar {
     voice: bool,
     camera: bool,
     covered: [Span],
+}
+
+// A line of what's said, where it plays.
+export struct TranscriptLine {
+    time: string,
+    text: string,
+    // Said in a voiceover.
+    voice: bool,
+    chosen: bool,
 }
 
 export struct Thumb {
@@ -325,6 +334,7 @@ export component Editor inherits Window {
     in-out property <bool> thumbnail-open: true;
     in-out property <bool> markers-open: true;
     in-out property <bool> blur-open: true;
+    in-out property <bool> tr-open: true;
     // The marker whose name field takes the keyboard when it shows up.
     in-out property <int> focus-marker: -1;
     // The marker add-marker() just added.
@@ -607,9 +617,10 @@ export component Editor inherits Window {
         }
         root.picked-voiceover = i;
     }
-    changed has-selection => { if (root.has-selection) { root.picked-voiceover = -1; } }
-    changed picked-blur => { if (root.picked-blur >= 0) { root.picked-voiceover = -1; } }
-    changed active-edge => { if (root.active-edge >= 0) { root.picked-voiceover = -1; } }
+    changed has-selection => { if (root.has-selection) { root.picked-voiceover = -1; root.let-go-of-lines(); } }
+    changed picked-blur => { if (root.picked-blur >= 0) { root.picked-voiceover = -1; root.let-go-of-lines(); } }
+    changed active-edge => { if (root.active-edge >= 0) { root.picked-voiceover = -1; root.let-go-of-lines(); } }
+    changed picked-voiceover => { if (root.picked-voiceover >= 0) { root.let-go-of-lines(); } }
     callback open-voiceover();
     callback close-voiceover();
     callback vo-devices-changed();
@@ -618,6 +629,55 @@ export component Editor inherits Window {
     callback cancel-voiceover();
     callback delete-voiceover(int);
     callback voiceover-sound(int, float, bool);
+    // Transcript. `tr-stage`: 0 nothing going on, 1 asking to download the
+    // speech model, 2 downloading it, 3 transcribing.
+    in-out property <int> tr-stage;
+    in property <float> tr-progress;
+    in property <string> tr-model-size;
+    // What went wrong, or came of it.
+    in property <string> tr-note;
+    // Something of the recording has been transcribed; and what hasn't.
+    in property <bool> tr-made;
+    in property <string> tr-missing;
+    in property <[string]> tr-languages;
+    in property <int> tr-language;
+    // The language detected; and whether another was picked since.
+    in property <string> tr-heard;
+    in property <bool> tr-other-language;
+    // How many lines were corrected, which transcribing again would lose.
+    in property <int> tr-corrected;
+    in-out property <bool> tr-sure;
+    in property <[TranscriptLine]> tr-lines;
+    in property <int> tr-playing: -1;
+    // How many lines are selected, and which if it's one.
+    in property <int> tr-chosen;
+    in property <int> tr-one: -1;
+    // The line whose text is being corrected, or -1.
+    in-out property <int> tr-editing: -1;
+    in-out property <bool> tr-copied;
+    in-out property <bool> export-subtitles;
+    callback transcribe();
+    callback transcribe-again();
+    callback cancel-transcribing();
+    // Answers whether to download the model.
+    callback download-model(bool);
+    callback tr-language-chosen(int);
+    // A line clicked: with ⇧, with ⌘ (or Ctrl).
+    callback click-line(int, bool, bool);
+    // Selects the line before or after; with ⇧, that too.
+    callback step-line(int, bool);
+    callback clear-lines();
+    callback delete-lines();
+    callback correct-line(int, string);
+    callback transcript-text() -> string;
+    // Selecting lines lets go of anything else picked, so ⌫ is about them.
+    function pick-line(i: int, shift: bool, toggle: bool) {
+        root.pick-voiceover(-1);
+        root.click-line(i, shift, toggle);
+    }
+    function let-go-of-lines() {
+        if (root.tr-chosen > 0) { root.clear-lines(); }
+    }
     // Adding videos: the recent recordings the menu offers (by name), and
     // while files are copied in, what to say on the button.
     in property <[string]> recent-recordings;
@@ -736,6 +796,13 @@ export component Editor inherits Window {
                 if (!event.repeat) { root.add-blur(); }
                 return accept;
             }
+            if (root.tr-chosen > 0) {
+                if (event.text == Key.Backspace || event.text == Key.Delete) { root.delete-lines(); return accept; }
+                if (event.text == Key.UpArrow) { root.step-line(-1, event.modifiers.shift); return accept; }
+                if (event.text == Key.DownArrow) { root.step-line(1, event.modifiers.shift); return accept; }
+                if (event.text == Key.Return && root.tr-one >= 0) { root.tr-editing = root.tr-one; return accept; }
+                if (event.text == Key.Escape) { root.clear-lines(); return accept; }
+            }
             if (event.text == Key.Backspace || event.text == Key.Delete) { root.delete-selection(); return accept; }
             if (event.text == Key.LeftArrow && root.blur-edge >= 0) { root.nudge-blur-edge(event.modifiers.shift ? -10 : -1, event.repeat); return accept; }
             if (event.text == Key.RightArrow && root.blur-edge >= 0) { root.nudge-blur-edge(event.modifiers.shift ? 10 : 1, event.repeat); return accept; }
@@ -774,6 +841,22 @@ export component Editor inherits Window {
                 return accept;
             }
             reject
+        }
+    }
+
+    // Text to put on the clipboard goes through here.
+    copier := TextInput {
+        visible: false;
+        width: 0px;
+        height: 0px;
+        single-line: false;
+    }
+    copied-timer := Timer {
+        interval: 2s;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.tr-copied = false;
         }
     }
 
@@ -927,8 +1010,8 @@ export component Editor inherits Window {
                 VerticalLayout {
                     sidebar-scroll := ScrollView {
                         vertical-stretch: 1;
-                        viewport-width: self.visible-width;
-                        viewport-height: sections.preferred-height;
+                        content-width: self.visible-width;
+                        content-height: sections.preferred-height;
                         sections := VerticalLayout {
                             width: sidebar-scroll.visible-width;
                             height: self.preferred-height;
@@ -1175,6 +1258,224 @@ export component Editor inherits Window {
                                 Text {
                                     text: "The video's own sound plays at the clip sound level under each voice.";
                                     color: Theme.faint;
+                                    font-size: Theme.font-small;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            // What's said, to read, go to, correct and cut by.
+                            if root.has-audio: CollapsibleSection {
+                                title: "TRANSCRIPT";
+                                open <=> root.tr-open;
+                                toggled => { root.sections-changed(); }
+                                if !root.tr-made && root.tr-stage == 0: SideButton {
+                                    text: "Transcribe"; icon: Icons.transcript;
+                                    clicked => { root.transcribe(); keys.focus(); }
+                                }
+                                if root.tr-stage == 1: VerticalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "Visor needs a speech model for this, a " + root.tr-model-size + " download, once. Your recordings are never sent anywhere: it listens on this computer.";
+                                        color: Theme.muted;
+                                        font-size: Theme.font-small;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        PillButton {
+                                            text: "Download";
+                                            clicked => { root.download-model(true); keys.focus(); }
+                                        }
+                                        PillButton {
+                                            text: "Not now";
+                                            clicked => { root.download-model(false); keys.focus(); }
+                                        }
+                                    }
+                                }
+                                if root.tr-stage >= 2: VerticalLayout {
+                                    spacing: 6px;
+                                    ProgressIndicator { progress: root.tr-progress; }
+                                    HorizontalLayout {
+                                        Text {
+                                            text: (root.tr-stage == 2 ? "Downloading… " : "Transcribing… ") + round(root.tr-progress * 100) + "%";
+                                            color: Theme.muted;
+                                            font-size: Theme.font-small;
+                                            vertical-alignment: center;
+                                        }
+                                        PillButton { text: "Cancel"; clicked => { root.cancel-transcribing(); keys.focus(); } }
+                                    }
+                                }
+                                if root.tr-note != "" && root.tr-stage != 3: Text {
+                                    text: root.tr-note;
+                                    color: Theme.warning;
+                                    font-size: Theme.font-small;
+                                    wrap: word-wrap;
+                                }
+                                if root.tr-missing != "" && root.tr-stage == 0: VerticalLayout {
+                                    spacing: 6px;
+                                    Text {
+                                        text: "Not transcribed yet: " + root.tr-missing + ".";
+                                        color: Theme.warning;
+                                        font-size: Theme.font-small;
+                                        wrap: word-wrap;
+                                    }
+                                    SideButton {
+                                        text: "Transcribe the rest"; icon: Icons.transcript;
+                                        clicked => { root.transcribe(); keys.focus(); }
+                                    }
+                                }
+                                if root.tr-lines.length > 0: Rectangle {
+                                    // About as tall as its lines, up to a limit.
+                                    height: min(320px, root.tr-lines.length * 40px + 8px);
+                                    border-radius: Theme.radius-small;
+                                    background: Theme.bg;
+                                    lines := ListView {
+                                        for l[i] in root.tr-lines: line := Rectangle {
+                                            property <bool> editing: root.tr-editing == i;
+                                            height: self.editing ? 40px : words.preferred-height + 8px;
+                                            background: l.chosen ? Theme.accent.with-alpha(0.35)
+                                                : root.tr-playing == i ? Theme.surface-3
+                                                : line-touch.has-hover ? Theme.surface-2 : transparent;
+                                            Text {
+                                                x: 6px;
+                                                y: 5px;
+                                                text: l.time;
+                                                color: l.voice ? Theme.voice.brighter(30%) : Theme.muted;
+                                                font-size: Theme.font-small;
+                                            }
+                                            line-touch := TouchArea {
+                                                property <bool> shift;
+                                                property <bool> toggle;
+                                                pointer-event(event) => {
+                                                    self.shift = event.modifiers.shift;
+                                                    self.toggle = event.modifiers.control || event.modifiers.meta;
+                                                }
+                                                clicked => {
+                                                    root.tr-editing = -1;
+                                                    root.pick-line(i, self.shift, self.toggle);
+                                                    keys.focus();
+                                                }
+                                                double-clicked => { root.tr-editing = i; }
+                                            }
+                                            words := Text {
+                                                visible: !line.editing;
+                                                x: 48px;
+                                                y: 4px;
+                                                width: parent.width - 60px;
+                                                text: l.text;
+                                                color: Theme.text;
+                                                font-size: 12px;
+                                                wrap: word-wrap;
+                                            }
+                                            if line.editing: LineEdit {
+                                                property <bool> given-up;
+                                                x: 44px;
+                                                width: parent.width - 54px;
+                                                height: 32px;
+                                                text: l.text;
+                                                font-size: 12px;
+                                                init => { self.focus(); }
+                                                accepted(text) => {
+                                                    root.correct-line(i, text);
+                                                    self.given-up = true;
+                                                    root.tr-editing = -1;
+                                                    keys.focus();
+                                                }
+                                                key-pressed(event) => {
+                                                    if (event.text == Key.Escape) {
+                                                        self.given-up = true;
+                                                        root.tr-editing = -1;
+                                                        keys.focus();
+                                                        return accept;
+                                                    }
+                                                    reject
+                                                }
+                                                // Clicking elsewhere keeps what was typed.
+                                                changed has-focus => {
+                                                    if (!self.has-focus && !self.given-up) {
+                                                        self.given-up = true;
+                                                        root.correct-line(i, self.text);
+                                                        if (root.tr-editing == i) { root.tr-editing = -1; }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    // Keeps the line playing in view.
+                                    property <int> playing: root.tr-playing;
+                                    changed playing => {
+                                        if (root.playing && self.playing >= 0 && root.tr-editing < 0 && root.tr-lines.length > 0) {
+                                            lines.content-y = max(lines.visible-height - lines.content-height,
+                                                min(0px, lines.visible-height / 3 - lines.content-height * self.playing / root.tr-lines.length));
+                                        }
+                                    }
+                                }
+                                if root.tr-chosen > 0: SideButton {
+                                    text: root.tr-chosen == 1 ? "Delete from the video" : "Delete " + root.tr-chosen + " lines from the video";
+                                    icon: Icons.trash;
+                                    shortcut: "⌫";
+                                    clicked => { root.delete-lines(); keys.focus(); }
+                                }
+                                if root.tr-made && root.tr-stage == 0 && !root.tr-sure: HorizontalLayout {
+                                    spacing: 6px;
+                                    if root.tr-lines.length > 0: PillButton {
+                                        text: root.tr-copied ? "Copied" : "Copy";
+                                        icon: root.tr-copied ? Icons.check : Icons.copy;
+                                        font-size: Theme.font-small;
+                                        clicked => {
+                                            copier.text = root.transcript-text();
+                                            copier.select-all();
+                                            copier.copy();
+                                            root.tr-copied = true;
+                                            copied-timer.running = true;
+                                            keys.focus();
+                                        }
+                                    }
+                                    PillButton {
+                                        text: "Start again";
+                                        icon: Icons.refresh;
+                                        font-size: Theme.font-small;
+                                        clicked => {
+                                            if (root.tr-corrected > 0) { root.tr-sure = true; } else { root.transcribe-again(); }
+                                            keys.focus();
+                                        }
+                                    }
+                                }
+                                if root.tr-sure: VerticalLayout {
+                                    spacing: 6px;
+                                    Text {
+                                        text: "Transcribing it all again loses " + (root.tr-corrected == 1 ? "the line" : "the " + root.tr-corrected + " lines") + " you corrected.";
+                                        color: Theme.warning;
+                                        font-size: Theme.font-small;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        PillButton {
+                                            text: "Start again";
+                                            font-size: Theme.font-small;
+                                            clicked => { root.tr-sure = false; root.transcribe-again(); keys.focus(); }
+                                        }
+                                        PillButton {
+                                            text: "Keep them";
+                                            font-size: Theme.font-small;
+                                            clicked => { root.tr-sure = false; keys.focus(); }
+                                        }
+                                    }
+                                }
+                                ComboBox {
+                                    model: root.tr-languages;
+                                    current-index: root.tr-language;
+                                    enabled: root.tr-stage < 2;
+                                    selected => { root.tr-language-chosen(self.current-index); }
+                                    // Picking one replaces the binding above.
+                                    property <int> language: root.tr-language;
+                                    changed language => { self.current-index = self.language; }
+                                }
+                                Text {
+                                    text: root.tr-other-language ? "Start again to transcribe in this language."
+                                        : root.tr-lines.length > 0 ? "Click a line to go there, double-click to correct it, ⌫ to cut it from the video." + (root.tr-heard != "" ? " Heard in " + root.tr-heard + "." : "")
+                                        : "Turns what's said into text, on this computer.";
+                                    color: root.tr-other-language ? Theme.warning : Theme.faint;
                                     font-size: Theme.font-small;
                                     wrap: word-wrap;
                                 }
@@ -1455,6 +1756,11 @@ export component Editor inherits Window {
                         if root.has-audio && root.export-format != 3: Switch {
                             text: "Even out volume";
                             checked <=> root.export-normalize;
+                            enabled: !root.exporting;
+                        }
+                        if root.has-audio && root.tr-lines.length > 0 && root.export-format != 3: Switch {
+                            text: "Subtitle file (.srt)";
+                            checked <=> root.export-subtitles;
                             enabled: !root.exporting;
                         }
                         if root.exporting: VerticalLayout {

@@ -13,6 +13,8 @@ use visor_core::{EditList, Micros};
 
 use super::*;
 
+mod transcripts;
+
 pub type Reply = crossbeam_channel::Sender<Value>;
 
 /// What agents asked for and are waiting for.
@@ -29,6 +31,8 @@ pub(super) struct AgentState {
     /// The recording an agent last stopped: what edits apply to by default.
     last_folder: Option<PathBuf>,
     discard: Option<Reply>,
+    /// Recordings being transcribed without their editor.
+    transcribing: Vec<PathBuf>,
 }
 
 /// A recording an agent started, kept with the session: the control bar
@@ -406,6 +410,9 @@ impl App {
             "export_recording" => return self.agent_export(&command, reply),
             "view_frame" => return self.agent_frame(&command, reply),
             "find_dead_time" => return self.agent_dead_time(&command, reply),
+            "transcribe_recording" => return self.agent_transcribe(&command, reply),
+            "get_transcript" => self.agent_get_transcript(&command),
+            "edit_transcript" => self.agent_edit_transcript(&command),
             other => Err(format!("Unknown command \"{other}\".")),
         };
         send(reply, result);
@@ -1153,16 +1160,38 @@ impl App {
             Ok(r) => r,
             Err(e) => return send(reply, Err(e)),
         };
+        let srt = {
+            let transcript = match &editor {
+                Some(e) => e.transcript(),
+                None => visor_core::Transcript::load(&dir, &project).unwrap_or_default(),
+            };
+            choice.srt(&project, &transcript)
+        };
+        // Asked for, rather than the user's last choice.
+        if arg(args, "subtitles") == Some(&Value::Bool(true)) && srt.is_none() {
+            let why = if choice.format == 3 {
+                "A GIF has no subtitles: export an MP4 or WebM."
+            } else {
+                "It has no transcript to make subtitles from: transcribe_recording first."
+            };
+            return send(reply, Err(why.into()));
+        }
+        let subtitles = srt.is_some();
         let answer = {
             let (dir, video) = (dir.clone(), project.output_duration());
             move |result: Result<PathBuf, String>| -> Result<Value, String> {
                 let file = result?;
-                Ok(json!({
+                let mut answer = json!({
                     "folder": dir.display().to_string(),
                     "file": file.display().to_string(),
                     "bytes": std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0),
                     "video_seconds": seconds(video),
-                }))
+                });
+                if subtitles {
+                    answer["subtitle_file"] =
+                        file.with_extension("srt").display().to_string().into();
+                }
+                Ok(answer)
             }
         };
         if let Some(editor) = editor {
@@ -1187,7 +1216,12 @@ impl App {
             );
         }
         let (options, _) = choice.options();
-        let out = match crate::editor::export_path(&dir, &project, options.format.extension()) {
+        let out = match crate::editor::export_path(
+            &dir,
+            &project,
+            options.format.extension(),
+            srt.is_some(),
+        ) {
             Ok(out) => out,
             Err(e) => return send(reply, Err(format!("Couldn't export it: {e:#}"))),
         };
@@ -1205,6 +1239,10 @@ impl App {
             let result =
                 visor_media::export(&dir, &project, &partial, &options, &mut |_| {}, &cancel)
                     .and_then(|()| Ok(std::fs::rename(&partial, &out)?))
+                    .and_then(|()| match &srt {
+                        Some(srt) => super::speech::write_subtitles(&out, srt),
+                        None => Ok(()),
+                    })
                     .map(|()| out.clone())
                     .map_err(|e| {
                         let _ = std::fs::remove_file(&partial);

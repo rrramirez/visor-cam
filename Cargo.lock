@@ -6293,6 +6293,7 @@ dependencies = [
  "visor-core",
  "visor-media",
  "visor-recorder",
+ "visor-speech",
  "windows",
  "winresource",
 ]

@@ -11,6 +11,7 @@ visor-core.workspace = true
 visor-capture.workspace = true
 visor-media.workspace = true
 visor-recorder.workspace = true
+visor-speech.workspace = true
 anyhow.workspace = true
 base64 = "0.23"
 crossbeam-channel.workspace = true
