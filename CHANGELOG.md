@@ -4,6 +4,11 @@ What's new in each version of Visor. The release script publishes the
 section for the version being released as its GitHub release notes, which
 is also what the update window shows.
 
+## Unreleased
+
+### Fixed
+- **macOS 14 and 15:** the video libraries inside Visor were built for the newest macOS, with no promise that they'd run on older ones. They're now built for macOS 14, the oldest Visor supports.
+
 ## 0.10.0-rc.2
 
 ### New

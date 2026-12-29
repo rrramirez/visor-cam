@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Builds a minimal FFmpeg for packaging Visor on macOS: shared libraries with
 # only the codecs, formats and filters Visor uses, and the codec libraries
-# (x264, libvpx, opus) linked in statically. SVT-AV1 stays a separate dylib
-# (Homebrew ships no static build; it depends only on libSystem). The result
-# replaces Homebrew's full FFmpeg (and its ~90 dependencies) in Visor.app.
+# (x264, libvpx, opus, SVT-AV1) linked in statically. The result replaces
+# Homebrew's full FFmpeg (and its ~90 dependencies) in Visor.app.
+#
+# The codec libraries are built here too: Homebrew's are made for the macOS of
+# the Mac they're installed on, and Visor also runs on older ones.
 #
 #   scripts/build-ffmpeg-macos.sh      # installs into target/ffmpeg-min/prefix
 #
-# Requires Homebrew `x264 libvpx opus svt-av1 pkgconf` (for their static .a files)
-# and the Xcode command line tools.
+# Requires Homebrew `cmake pkgconf` and the Xcode command line tools.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,11 +17,20 @@ version="7.1.2"
 work="$root/target/ffmpeg-min"
 src="$work/ffmpeg-$version"
 prefix="$work/prefix"
-brew_prefix="$(brew --prefix)"
+jobs="$(sysctl -n hw.ncpu)"
 
-# Rebuilt whenever this script (the configuration) changes.
+# Everything is built for the oldest macOS Visor runs on. The compiler and
+# linker read this one, also through the libraries' own build scripts.
+MACOSX_DEPLOYMENT_TARGET="$(sed -n '/LSMinimumSystemVersion/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$root/packaging/macos/Info.plist")"
+[ -n "$MACOSX_DEPLOYMENT_TARGET" ] || { echo "error: no LSMinimumSystemVersion in Info.plist" >&2; exit 1; }
+export MACOSX_DEPLOYMENT_TARGET
+# What it doesn't have is an error, so that configure scripts, which try
+# functions out, don't settle on it.
+newer="-Werror=unguarded-availability-new"
+
+# Rebuilt whenever this script (the configuration) or the oldest macOS changes.
 stamp="$prefix/.built-by"
-script_hash="$(shasum -a 256 "$0" | cut -d' ' -f1)"
+script_hash="$(shasum -a 256 "$0" | cut -d' ' -f1) $MACOSX_DEPLOYMENT_TARGET"
 if [ -f "$prefix/lib/pkgconfig/libavcodec.pc" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$script_hash" ] &&
     [ "${1:-}" != "--force" ]; then
     echo "Minimal FFmpeg already built in $prefix (pass --force to rebuild)"
@@ -28,48 +38,81 @@ if [ -f "$prefix/lib/pkgconfig/libavcodec.pc" ] && [ "$(cat "$stamp" 2>/dev/null
 fi
 
 mkdir -p "$work"
-if [ ! -d "$src" ]; then
-    echo "==> Downloading FFmpeg $version"
-    curl -sSfL "https://ffmpeg.org/releases/ffmpeg-$version.tar.xz" -o "$work/ffmpeg.tar.xz"
-    tar -xf "$work/ffmpeg.tar.xz" -C "$work"
-fi
 
-# Expose only the static archives so the linker can't pick the dylibs.
-static="$work/static-libs"
-rm -rf "$static"
-mkdir -p "$static/lib/pkgconfig"
-formula() { if [ "$1" = vpx ]; then echo libvpx; else echo "$1"; fi; }
-for lib in x264 vpx opus; do
-    ln -sf "$(brew --prefix "$(formula "$lib")")/lib/lib$lib.a" "$static/lib/lib$lib.a"
-done
-# pkg-config files that describe static linking against those archives.
-cat > "$static/lib/pkgconfig/x264.pc" <<EOF
-Name: x264
-Description: H.264 encoder
-Version: 0.164
-Libs: -L$static/lib -lx264 -lpthread -lm
-Cflags: -I$(brew --prefix x264)/include
-EOF
-cat > "$static/lib/pkgconfig/vpx.pc" <<EOF
-Name: vpx
-Description: VP8/VP9 codec
-Version: 1.15.2
-Libs: -L$static/lib -lvpx -lm -lpthread
-Cflags: -I$(brew --prefix libvpx)/include
-EOF
-cat > "$static/lib/pkgconfig/opus.pc" <<EOF
-Name: opus
-Description: Opus codec
-Version: 1.5.2
-Libs: -L$static/lib -lopus -lm
-Cflags: -I$(brew --prefix opus)/include/opus
-EOF
-cp "$(brew --prefix svt-av1)/lib/pkgconfig/SvtAv1Enc.pc" "$static/lib/pkgconfig/"
+# fetch <name> <url> <sha256>: unpacks the archive into $work/<name>, afresh.
+fetch() {
+    local archive="$work/$1.archive"
+    if ! echo "$3  $archive" | shasum -a 256 -c - >/dev/null 2>&1; then
+        echo "==> Downloading $1"
+        curl -sSfL "$2" -o "$archive"
+        echo "$3  $archive" | shasum -a 256 -c - >/dev/null ||
+            { echo "error: $2 isn't the file it was" >&2; exit 1; }
+    fi
+    rm -rf "${work:?}/$1"
+    mkdir -p "$work/$1"
+    tar -xf "$archive" -C "$work/$1" --strip-components 1
+}
 
-echo "==> Configuring"
+codecs="$work/codecs"
+rm -rf "$codecs"
+
+# x264 has no release archives; a commit's hash vouches for what's in it.
+x264_commit="31e19f92f00c7003fa115047ce50978bc98c3a0d"
+echo "==> Building x264"
+rm -rf "$work/x264"
+git init -q "$work/x264"
+git -C "$work/x264" fetch -q --depth 1 https://code.videolan.org/videolan/x264.git "$x264_commit"
+git -C "$work/x264" checkout -q FETCH_HEAD
+(
+    cd "$work/x264"
+    ./configure --prefix="$codecs" --enable-static --enable-pic --disable-cli \
+        --disable-lsmash --disable-swscale --disable-ffms --extra-cflags="$newer"
+    make -j"$jobs"
+    make install
+)
+
+echo "==> Building libvpx"
+fetch libvpx "https://github.com/webmproject/libvpx/archive/refs/tags/v1.15.2.tar.gz" \
+    26fcd3db88045dee380e581862a6ef106f49b74b6396ee95c2993a260b4636aa
+(
+    cd "$work/libvpx"
+    # Named, as it takes a macOS newer than itself for an unknown system, and
+    # then builds without the processor's fast paths. darwin23 is macOS 14.
+    ./configure --prefix="$codecs" --target=arm64-darwin23-gcc \
+        --enable-static --disable-shared --enable-pic --enable-vp9-highbitdepth \
+        --enable-runtime-cpu-detect --disable-examples --disable-tools \
+        --disable-docs --disable-unit-tests --extra-cflags="$newer"
+    make -j"$jobs"
+    make install
+)
+
+echo "==> Building opus"
+fetch opus "https://ftp.osuosl.org/pub/xiph/releases/opus/opus-1.5.2.tar.gz" \
+    65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1
+(
+    cd "$work/opus"
+    ./configure --prefix="$codecs" --enable-static --disable-shared --with-pic \
+        --disable-doc --disable-extra-programs CFLAGS="-O2 $newer"
+    make -j"$jobs"
+    make install
+)
+
+echo "==> Building SVT-AV1"
+fetch svt-av1 "https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v3.1.0/SVT-AV1-v3.1.0.tar.bz2" \
+    8231b63ea6c50bae46a019908786ebfa2696e5743487270538f3c25fddfa215a
+cmake -S "$work/svt-av1" -B "$work/svt-av1/visor-build" \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$codecs" -DCMAKE_INSTALL_LIBDIR=lib \
+    -DCMAKE_C_FLAGS="$newer" -DBUILD_SHARED_LIBS=OFF -DBUILD_APPS=OFF -DBUILD_TESTING=OFF -DSVT_AV1_LTO=OFF
+cmake --build "$work/svt-av1/visor-build" -j "$jobs"
+cmake --install "$work/svt-av1/visor-build"
+
+fetch "ffmpeg-$version" "https://ffmpeg.org/releases/ffmpeg-$version.tar.xz" \
+    089bc60fb59d6aecc5d994ff530fd0dcb3ee39aa55867849a2bbc4e555f9c304
+
+echo "==> Configuring FFmpeg"
 cd "$src"
-make distclean >/dev/null 2>&1 || true
-PKG_CONFIG_PATH="$static/lib/pkgconfig" PKG_CONFIG_LIBDIR="$static/lib/pkgconfig" ./configure \
+PKG_CONFIG_PATH="$codecs/lib/pkgconfig" PKG_CONFIG_LIBDIR="$codecs/lib/pkgconfig" ./configure \
+    --pkg-config-flags=--static \
     --prefix="$prefix" \
     --enable-shared --disable-static \
     --enable-gpl --enable-version3 \
@@ -88,11 +131,12 @@ PKG_CONFIG_PATH="$static/lib/pkgconfig" PKG_CONFIG_LIBDIR="$static/lib/pkgconfig
     --enable-bsfs \
     --enable-filter=buffer,buffersink,abuffer,abuffersink,format,aformat,scale,aresample,atempo,highpass,afftdn,loudnorm,null,anull,palettegen,paletteuse,split \
     --enable-swscale --enable-swresample \
+    --extra-cflags="$newer" \
     --extra-ldflags="-Wl,-headerpad_max_install_names" \
     --install-name-dir='@rpath'
 
-echo "==> Building"
-make -j"$(sysctl -n hw.ncpu)"
+echo "==> Building FFmpeg"
+make -j"$jobs"
 rm -rf "$prefix"
 make install
 echo "$script_hash" >"$stamp"
