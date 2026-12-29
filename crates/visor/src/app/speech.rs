@@ -126,6 +126,12 @@ pub fn size_label(model: Model) -> String {
     format!("{:.0} MB", model.size() as f64 / 1e6)
 }
 
+/// How much of `model` is here: "111 of 191 MB".
+pub fn downloaded_label(model: Model, percent: u32) -> String {
+    let here = model.size() as f64 / 1e6 * f64::from(percent) / 100.0;
+    format!("{here:.0} of {}", size_label(model))
+}
+
 impl App {
     /// Whether `model` is here, or how far its download is.
     pub fn model_state(&self, model: Model) -> ModelState {
@@ -361,5 +367,8 @@ mod tests {
     fn models_say_how_large_they_are() {
         assert_eq!(size_label(Model::Small), "191 MB");
         assert_eq!(size_label(Model::Accurate), "575 MB");
+        assert_eq!(downloaded_label(Model::Small, 0), "0 of 191 MB");
+        assert_eq!(downloaded_label(Model::Small, 58), "111 of 191 MB");
+        assert_eq!(downloaded_label(Model::Small, 100), "191 of 191 MB");
     }
 }

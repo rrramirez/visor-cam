@@ -81,6 +81,12 @@ fn click(chosen: &mut BTreeSet<usize>, anchor: &mut usize, i: usize, shift: bool
     }
 }
 
+/// Whether there's anything in `missing` to transcribe. Less than a second
+/// is a gap no one speaks in.
+pub(super) fn is_worth_hearing(missing: &Missing) -> bool {
+    !missing_label(missing).is_empty()
+}
+
 /// What isn't transcribed yet, for the note beside its button.
 fn missing_label(missing: &Missing) -> String {
     let recorded: Micros = missing.recorded.iter().map(|r| r.len()).sum();
@@ -128,10 +134,17 @@ impl EditorWindow {
             {
                 let mut s = e.section.borrow_mut();
                 s.asking = false;
+                s.note.clear();
             }
             e.show_transcript_state();
             if yes {
+                e.ui.set_tr_download_hidden(false);
                 e.download_then_transcribe();
+            } else if e.export_after.take().is_some() {
+                // Back to the export's choices: it can go without subtitles.
+                e.ui.set_exporting(false);
+                e.ui.set_export_status("".into());
+                e.ui.set_export_panel(true);
             }
         });
         on!(on_tr_language_chosen, |e, i| {
@@ -251,6 +264,7 @@ impl EditorWindow {
             self.show_transcript_state();
             return;
         }
+        self.ui.set_tr_download_hidden(false);
         let model = app.settings.borrow().speech_model();
         match app.model_state(model) {
             ModelState::Ready => self.start_transcribing(),
@@ -262,6 +276,75 @@ impl EditorWindow {
                 self.section.borrow_mut().asking = true;
                 self.show_transcript_state();
             }
+        }
+    }
+
+    /// Exports with `choice` once what's missing for its subtitles is
+    /// transcribed.
+    pub(super) fn export_once_transcribed(&self, choice: super::ExportChoice) {
+        self.export_after.set(Some(choice));
+        self.ui.set_exporting(true);
+        self.ui.set_export_done(false);
+        self.transcribe(false);
+        if self.section.borrow().asking
+            || self.section.borrow().then_transcribe
+            || self.transcribing()
+        {
+            self.show_transcript_state();
+        } else {
+            let why = self.section.borrow().note.clone();
+            self.export_waited_for(Some(&why));
+        }
+    }
+
+    /// How far what an export waits for is, where the export's own goes.
+    fn show_export_waiting(&self) {
+        if self.export_after.get().is_none() {
+            return;
+        }
+        let progress = self.ui.get_tr_progress();
+        let (status, progress) = match self.ui.get_tr_stage() {
+            1 => ("Waiting for the speech model".into(), 0.0),
+            2 => (
+                format!("Downloading the model… {:.0}%", progress * 100.0),
+                progress,
+            ),
+            _ => (
+                format!("Transcribing first… {:.0}%", progress * 100.0),
+                progress,
+            ),
+        };
+        self.ui.set_export_status(status.into());
+        self.ui.set_export_progress(progress);
+    }
+
+    /// The user cancelled what an export waited for.
+    fn export_cancelled(&self) {
+        if self.export_after.take().is_some() {
+            self.ui.set_exporting(false);
+            self.ui.set_export_status("Export cancelled".into());
+        }
+    }
+
+    /// Whatever an export waited for ended: exports, or says why not.
+    fn export_waited_for(&self, failed: Option<&str>) {
+        let Some(choice) = self.export_after.take() else {
+            return;
+        };
+        self.ui.set_exporting(false);
+        let result = match failed {
+            Some(why) => Err(format!("Not exported. {why}")),
+            // More was added meanwhile.
+            None if choice
+                .waits_for_transcript(&self.project.borrow(), &self.transcript.borrow()) =>
+            {
+                return self.export_once_transcribed(choice);
+            }
+            None => self.export_with(choice, None),
+        };
+        if let Err(e) = result {
+            self.ui.set_export_done(false);
+            self.ui.set_export_status(e.trim_end().into());
         }
     }
 
@@ -302,6 +385,7 @@ impl EditorWindow {
         }
         if missing.is_empty() {
             self.show_transcript_state();
+            self.export_waited_for(None);
             return;
         }
         let cancel = Arc::new(AtomicBool::new(false));
@@ -325,6 +409,7 @@ impl EditorWindow {
                         && e.is_transcribing(&cancel)
                     {
                         e.ui.set_tr_progress(percent as f32 / 100.0);
+                        e.show_export_waiting();
                     }
                 });
             },
@@ -375,6 +460,11 @@ impl EditorWindow {
             Ok(()) => String::new(),
         };
         self.show_transcript_state();
+        if cancelled {
+            self.export_cancelled();
+        } else {
+            self.export_waited_for(result.as_ref().err().map(String::as_str));
+        }
         if let Some(asked) = asked {
             asked(result.map(|()| (self.dir.clone(), self.project(), self.transcript())));
         }
@@ -446,7 +536,7 @@ impl EditorWindow {
     }
 
     /// Stops transcribing, or the download it waits for.
-    fn cancel_transcribing(&self) {
+    pub(super) fn cancel_transcribing(&self) {
         let (running, waiting) = {
             let mut s = self.section.borrow_mut();
             (s.running.clone(), std::mem::take(&mut s.then_transcribe))
@@ -456,6 +546,7 @@ impl EditorWindow {
         } else if waiting {
             app().cancel_download();
         }
+        self.export_cancelled();
         self.show_transcript_state();
     }
 
@@ -481,13 +572,22 @@ impl EditorWindow {
         match app.model_state(model) {
             ModelState::Ready if waiting => self.start_transcribing(),
             ModelState::Missing if waiting => {
-                let mut s = self.section.borrow_mut();
-                s.then_transcribe = false;
-                s.note = match app.download_failed() {
+                let why = match app.download_failed() {
                     // The user chose another one meanwhile.
                     _ if app.downloading_other(model) => OTHER_MODEL.into(),
                     failed => failed.map(util::capitalized).unwrap_or_default(),
                 };
+                // Its dialog, if it's still open, offers to try again.
+                let again = !why.is_empty() && !self.ui.get_tr_download_hidden();
+                {
+                    let mut s = self.section.borrow_mut();
+                    s.then_transcribe = false;
+                    s.asking = again;
+                    s.note = why.clone();
+                }
+                if !again {
+                    self.export_waited_for(Some(&why));
+                }
             }
             _ => {}
         }
@@ -508,6 +608,7 @@ impl EditorWindow {
             stage = Stage::Downloading;
             if let ModelState::Downloading(percent) = app.model_state(model) {
                 ui.set_tr_progress(percent as f32 / 100.0);
+                ui.set_tr_downloaded(speech::downloaded_label(model, percent).into());
             }
         }
         ui.set_tr_stage(stage as i32);
@@ -544,6 +645,7 @@ impl EditorWindow {
                 .into(),
             _ => "".into(),
         });
+        self.show_export_waiting();
     }
 
     /// Keeps the correction being typed, if one is, before the lines change

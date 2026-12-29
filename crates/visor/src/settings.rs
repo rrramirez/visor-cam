@@ -46,9 +46,11 @@ pub struct Settings {
     /// Whether *Add video*, drops and *Record more* put what's new at the
     /// editor's playhead, rather than at the end.
     pub insert_at_playhead: bool,
-    /// Editor sidebar sections the user folded ("edit", "camera", "speed",
-    /// "thumbnail", "transcript"…).
-    pub folded_sections: Vec<String>,
+    /// The editor's tool last chosen from its side panel: an index into
+    /// its tabs (0 Clips, 1 Voice, 2 Transcript…).
+    pub editor_tool: i32,
+    /// How wide that panel was dragged, in pixels.
+    pub editor_panel_width: f32,
     /// The voiceover panel's own choices, once it has been used (the
     /// recorder's aren't changed by it).
     pub voiceover: Option<VoiceoverDevices>,
@@ -102,7 +104,8 @@ impl Default for Settings {
             last_mic: None,
             system_audio: false,
             insert_at_playhead: false,
-            folded_sections: Vec::new(),
+            editor_tool: 0,
+            editor_panel_width: 300.0,
             voiceover: None,
         }
     }
