@@ -177,14 +177,7 @@ impl Layer {
             fill(&mut self.mix, run, &mut now, n)?;
             let sound = now.ready.drain(..n * ch);
             for (dst, s) in out[done * ch..].iter_mut().zip(sound) {
-                let left = now.fading.len();
-                *dst += match now.fading.pop_front() {
-                    Some(old) => {
-                        let old_share = left as f32 / (FADE * ch) as f32;
-                        old * old_share + s * (1.0 - old_share)
-                    }
-                    None => s,
-                };
+                *dst += fade(&mut now.fading, s);
             }
             done += n;
             now.at += n as i64;
@@ -196,6 +189,12 @@ impl Layer {
                 return Ok(());
             };
             fill(&mut self.mix, run, &mut now, FADE)?;
+            let mut fading: VecDeque<f32> = now.ready.drain(..FADE * ch).collect();
+            // A run shorter than a fade ends before the one before it has
+            // faded out: that goes on doing so under this one's.
+            for s in &mut fading {
+                *s = fade(&mut now.fading, *s);
+            }
             now = Now {
                 at: now.at,
                 run: now.run + 1,
@@ -203,7 +202,7 @@ impl Layer {
                 piece: 0,
                 into: 0,
                 ready: VecDeque::new(),
-                fading: now.ready.drain(..FADE * ch).collect(),
+                fading,
             };
         }
         self.now = Some(now);
@@ -232,6 +231,16 @@ impl Layer {
             ready: VecDeque::new(),
             fading: VecDeque::new(),
         }))
+    }
+}
+
+/// The next sample, `s`, with what's left of the run before it (`fading`)
+/// fading out under it.
+fn fade(fading: &mut VecDeque<f32>, s: f32) -> f32 {
+    let share = fading.len() as f32 / (FADE * usize::from(CHANNELS)) as f32;
+    match fading.pop_front() {
+        Some(old) => old * share + s * (1.0 - share),
+        None => s,
     }
 }
 
@@ -696,6 +705,38 @@ mod tests {
             .fold(0.0, f32::max);
         assert!(step < 0.05, "a step of {step}");
         assert!(body.chunks(at(0.02)).all(|c| rms(c) > 0.3), "a gap");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_voice_ending_just_before_its_clip_does_fades_out_whole() {
+        let dir = dir("voice-end");
+        write(&dir.join("voice-1.m4a"), 6.0, 440.0, |_| 0.5);
+        let mut p = Project::new("Demo", "", 8 * S);
+        p.edit.split(4 * S);
+        p.edit.set_clip_speed(0, Speed::nearest(2.0));
+        // It ends this many µs before the clip, as recorded, leaving a run
+        // of silence shorter than a fade. (Where in the tone it ends
+        // matters: at its loudest it would click most.)
+        for left in [2_000, 2_570, 3_140, 4_000, 8_000] {
+            p.voiceovers = vec![Voiceover {
+                pieces: vec![VoicePiece {
+                    start_us: S,
+                    end_us: 4 * S - left,
+                    file_us: 0,
+                    speed: Speed::nearest(2.0),
+                }],
+                voice: Some("voice-1.m4a".into()),
+                camera: None,
+                clip_sound: 0.25,
+            }];
+            let out = read_all(&mut Soundtrack::open(&dir, &p).unwrap().unwrap());
+            let step = out[at(1.8)..at(2.2)]
+                .windows(2)
+                .map(|w| (w[1] - w[0]).abs())
+                .fold(0.0, f32::max);
+            assert!(step < 0.05, "{left} µs before: a step of {step}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
