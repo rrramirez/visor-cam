@@ -62,7 +62,8 @@ Times are recorded seconds (or M:SS), as marks and status show them:
   voiceover delete N          delete voiceover N (as info lists them)
   export [--format mp4|webm|webm_av1|gif] [--size original|1080p|720p]
          [--reduce-noise on|off] [--even-volume on|off]   waits until it's written
-  add PATH... [--before TIME]   add video files (MP4, MOV, M4V, MKV, WebM) or
+  add PATH... [--before TIME]   add video files (MP4, MOV, M4V, MKV, WebM),
+                              images (PNG, JPEG, WebP; shown for 3 seconds) or
                               other Visor recordings (their folders, with their
                               markers, blurs and voiceovers) at its end, or
                               before the clip at TIME
@@ -342,7 +343,7 @@ fn add_args(args: &[String]) -> Result<Value, String> {
         }
     }
     if paths.is_empty() {
-        return Err("give the video files or recordings to add".into());
+        return Err("give the videos, images or recordings to add".into());
     }
     command["paths"] = paths.into();
     Ok(command)

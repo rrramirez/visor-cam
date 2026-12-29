@@ -153,7 +153,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "trim_recording",
-            "description": "Keeps only the part of a recording between start_seconds and end_seconds (recorded seconds, like remove_from_recording), removing the rest. Like remove_from_recording, it also removes anything under 0.25 s it leaves kept next to another removed part.",
+            "description": "Keeps only the part of a recording between start_seconds and end_seconds (recorded seconds, like remove_from_recording), removing the rest. Like remove_from_recording, it also removes anything under 0.25 s it leaves kept next to another removed part. An added image takes more recorded time than it shows, so what comes after it is later in recorded time than in the video: recorded_seconds is where it all ends.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -166,7 +166,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "restore_recording",
-            "description": "Brings back everything removed or trimmed from a recording, and plays it in the order recorded again, as one clip.",
+            "description": "Brings back everything removed or trimmed from a recording, and plays it in the order recorded again, as one clip, except that added images stay clips of their own, showing for as long as they do now (3 seconds if they were deleted).",
             "inputSchema": {"type": "object", "properties": {"folder": folder_schema()}},
         },
         {
@@ -208,14 +208,14 @@ fn tool_list() -> Value {
         },
         {
             "name": "add_video",
-            "description": "Adds video files (MP4, MOV, M4V, MKV or WebM) or other Visor recordings (their folders) to a stopped recording, at its end or before one of its clips (before_seconds), in the order given, as clips the user can move. A Visor recording comes as it was edited, with its markers, blurs and voiceovers. The files are copied into the recording. If it's open in Visor's editor the change shows there and the user can undo it. Returns where each landed, in recorded seconds, and the clips kept.",
+            "description": "Adds video files (MP4, MOV, M4V, MKV or WebM), images (PNG, JPEG or WebP: a title card, a logo) or other Visor recordings (their folders) to a stopped recording, at its end or before one of its clips (before_seconds), in the order given, as clips the user can move. A Visor recording comes as it was edited, with its markers, blurs and voiceovers. An image is a silent clip that shows for 3 seconds, fitted in the frame; the user can make it last up to 60 by dragging its edges, so it takes more recorded time than it shows, on both sides of it. The files are copied into the recording. If it's open in Visor's editor the change shows there and the user can undo it. Returns where each landed, in recorded seconds, and the clips kept.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "paths": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Absolute paths (or starting with ~/) of the video files or recording folders to add.",
+                        "description": "Absolute paths (or starting with ~/) of the video files, images or recording folders to add.",
                     },
                     "before_seconds": {
                         "type": "number",
@@ -244,7 +244,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "get_recording",
-            "description": "Everything about a recording, to find your way around it before changing it: its name, lengths, speed and frame size; its clips in the order they play (recorded start and end seconds); what's removed and which clip it comes back next to; markers; blurs (x, y, width, height as fractions of the frame); the camera bubble; the thumbnail frame; voiceovers (number, the recorded stretches they cover, whether they have a voice and a camera, and how loud the video plays under them); its exports; and whether it's open in the editor. Times are recorded seconds, as all tools use them.",
+            "description": "Everything about a recording, to find your way around it before changing it: its name, lengths, speed and frame size; its clips in the order they play (recorded start and end seconds); what's removed and which clip it comes back next to; markers; blurs (x, y, width, height as fractions of the frame); the camera bubble; the thumbnail frame; voiceovers (number, the recorded stretches they cover, whether they have a voice and a camera, and how loud the video plays under them); its exports; and whether it's open in the editor. Times are recorded seconds, as all tools use them, and recorded_seconds is where they end; an added image takes more recorded time than it shows, so how long the video plays is kept_seconds (video_seconds at its speed).",
             "inputSchema": {"type": "object", "properties": {"folder": folder_schema()}},
             "annotations": {"readOnlyHint": true},
         },

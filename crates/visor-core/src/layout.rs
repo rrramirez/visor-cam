@@ -8,7 +8,7 @@
 //! stretch is removed or brought back.
 
 use crate::Micros;
-use crate::edit::{EditList, Range};
+use crate::edit::{EditList, Range, Removed};
 
 /// A stretch of the timeline: part of clip `clip`, or (not `kept`) a stretch
 /// removed next to it.
@@ -31,13 +31,26 @@ impl Segment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
     segments: Vec<Segment>,
+    /// The images' footage, of which only what shows has a segment.
+    stills: Vec<Range>,
     duration: Micros,
 }
 
 impl Layout {
     /// The timeline of `edit` over a recording of `duration`.
     pub fn new(edit: &EditList, duration: Micros) -> Self {
-        let removed = edit.removed(duration);
+        Self::with_removed(edit, &edit.removed(duration), Vec::new(), duration)
+    }
+
+    /// The timeline of `edit` with the stretches `removed` from it, over a
+    /// recording that is `duration` long without what isn't used of the
+    /// images' footage, `stills`.
+    pub(crate) fn with_removed(
+        edit: &EditList,
+        removed: &[Removed],
+        stills: Vec<Range>,
+        duration: Micros,
+    ) -> Self {
         let mut segments = Vec::new();
         let mut at = 0;
         let mut push = |range: Range, clip: usize, kept: bool| {
@@ -64,7 +77,11 @@ impl Layout {
                 push(r, clip, false);
             }
         }
-        Self { segments, duration }
+        Self {
+            segments,
+            stills,
+            duration,
+        }
     }
 
     /// The timeline's stretches, in order.
@@ -72,17 +89,30 @@ impl Layout {
         &self.segments
     }
 
-    /// How long the timeline is: the recording's length.
+    /// How long the timeline is: the recording's length, with images as long
+    /// as they show.
     pub fn duration(&self) -> Micros {
         self.duration
     }
 
-    /// Where source time `t` is on the timeline.
+    /// Where source time `t` is on the timeline. What isn't used of an
+    /// image's footage is at the nearest edge of what is.
     pub fn display(&self, t: Micros) -> Micros {
         self.segments
             .iter()
             .find(|s| (s.range.0..s.range.1).contains(&t))
-            .map_or(self.duration.min(t), |s| s.at + (t - s.range.0))
+            .map(|s| s.at + (t - s.range.0))
+            .or_else(|| self.unused(t))
+            .unwrap_or(self.duration.min(t))
+    }
+
+    fn unused(&self, t: Micros) -> Option<Micros> {
+        let still = self.stills.iter().find(|s| (s.0..s.1).contains(&t))?;
+        self.segments
+            .iter()
+            .filter(|s| still.0 <= s.range.0 && s.range.1 <= still.1)
+            .min_by_key(|s| s.range.0.abs_diff(t).min(s.range.1.abs_diff(t)))
+            .map(|s| if t < s.range.0 { s.at } else { s.end() })
     }
 
     /// The source time at timeline position `d`, and whether it plays.
