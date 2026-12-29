@@ -95,7 +95,7 @@ deleted from the middle of one that still shows is simply unused.
 more of it without its blur would give away what the blur hides. Every change
 of the edit (the editor's `apply`, and the agent tools' without an editor)
 passes the blurs through `Project::carried_blurs`: one that reaches the edge of
-what shows, within a frame, goes on over what's added there, and over a deleted
+what shows, or hides all of it, goes on over what's added there, and over a deleted
 image that comes back, all of them do, as where it showed is no longer known.
 The blurs change in the same undo step (`Step::EditAndBlurs`). They don't
 shrink again with the image. An image's file has a frame a second only, so
