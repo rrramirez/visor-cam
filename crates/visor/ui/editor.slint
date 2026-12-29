@@ -654,6 +654,9 @@ export component Editor inherits Window {
     in property <int> tr-one: -1;
     // The line whose text is being corrected, or -1.
     in-out property <int> tr-editing: -1;
+    // What's typed there so far: kept when something else is clicked, which
+    // can end the field before it hears it lost the keyboard.
+    property <string> tr-draft;
     in-out property <bool> tr-copied;
     in-out property <bool> export-subtitles;
     callback transcribe();
@@ -670,6 +673,14 @@ export component Editor inherits Window {
     callback delete-lines();
     callback correct-line(int, string);
     callback transcript-text() -> string;
+    public function finish-correcting(keep: bool) {
+        if (root.tr-editing >= 0) {
+            root.tr-correcting = root.tr-editing;
+            root.tr-editing = -1;
+            if (keep) { root.correct-line(root.tr-correcting, root.tr-draft); }
+        }
+    }
+    private property <int> tr-correcting;
     // Selecting lines lets go of anything else picked, so ⌫ is about them.
     function pick-line(i: int, shift: bool, toggle: bool) {
         root.pick-voiceover(-1);
@@ -1350,7 +1361,7 @@ export component Editor inherits Window {
                                                     self.toggle = event.modifiers.control || event.modifiers.meta;
                                                 }
                                                 clicked => {
-                                                    root.tr-editing = -1;
+                                                    root.finish-correcting(true);
                                                     root.pick-line(i, self.shift, self.toggle);
                                                     keys.focus();
                                                 }
@@ -1367,23 +1378,20 @@ export component Editor inherits Window {
                                                 wrap: word-wrap;
                                             }
                                             if line.editing: LineEdit {
-                                                property <bool> given-up;
                                                 x: 44px;
                                                 width: parent.width - 54px;
                                                 height: 32px;
                                                 text: l.text;
                                                 font-size: 12px;
-                                                init => { self.focus(); }
-                                                accepted(text) => {
-                                                    root.correct-line(i, text);
-                                                    self.given-up = true;
-                                                    root.tr-editing = -1;
+                                                init => { root.tr-draft = l.text; self.focus(); }
+                                                edited(text) => { root.tr-draft = text; }
+                                                accepted => {
+                                                    root.finish-correcting(true);
                                                     keys.focus();
                                                 }
                                                 key-pressed(event) => {
                                                     if (event.text == Key.Escape) {
-                                                        self.given-up = true;
-                                                        root.tr-editing = -1;
+                                                        root.finish-correcting(false);
                                                         keys.focus();
                                                         return accept;
                                                     }
@@ -1391,10 +1399,8 @@ export component Editor inherits Window {
                                                 }
                                                 // Clicking elsewhere keeps what was typed.
                                                 changed has-focus => {
-                                                    if (!self.has-focus && !self.given-up) {
-                                                        self.given-up = true;
-                                                        root.correct-line(i, self.text);
-                                                        if (root.tr-editing == i) { root.tr-editing = -1; }
+                                                    if (!self.has-focus && root.tr-editing == i) {
+                                                        root.finish-correcting(true);
                                                     }
                                                 }
                                             }

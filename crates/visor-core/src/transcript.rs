@@ -100,21 +100,30 @@ impl Transcript {
     /// version can't read counts as none, so it can be made again.
     pub fn load(dir: &Path, project: &Project) -> Option<Self> {
         let bytes = fs::read(dir.join(TRANSCRIPT_FILE)).ok()?;
-        let mut t: Self = serde_json::from_slice(&bytes).ok()?;
-        if t.version > CURRENT_VERSION {
-            return None;
-        }
-        t.forget_gone(project);
-        Some(t)
+        let t: Self = serde_json::from_slice(&bytes).ok()?;
+        (t.version <= CURRENT_VERSION).then(|| t.kept(project))
     }
 
     /// Saves it beside `project`, without what that no longer has: an
     /// addition that was undone can be redone, but only until the editor
     /// closes.
     pub fn save(&self, dir: &Path, project: &Project) -> io::Result<()> {
-        let mut kept = self.clone();
-        kept.forget_gone(project);
+        let kept = self.kept(project);
         write_whole(dir, TRANSCRIPT_FILE, &serde_json::to_vec_pretty(&kept)?)
+    }
+
+    /// What of it is saved with `project`: without what was taken out of
+    /// that, whose times and file names something else may get.
+    pub fn kept(&self, project: &Project) -> Self {
+        let mut kept = self.clone();
+        kept.forget_after(project.duration_us);
+        let has = |voice: &String| {
+            let mut voices = project.voiceovers.iter().filter_map(|v| v.voice.as_ref());
+            voices.any(|v| v == voice)
+        };
+        kept.voices.retain(has);
+        kept.lines.retain(|l| l.voice.as_ref().is_none_or(has));
+        kept
     }
 
     /// Whether anything has been listened to.
@@ -122,26 +131,15 @@ impl Transcript {
         !self.covered.is_empty() || !self.voices.is_empty()
     }
 
-    /// Drops what's no longer in the project: what was added and taken out,
-    /// whose times and file names something else may get.
-    pub fn forget_gone(&mut self, project: &Project) {
-        let end = project.duration_us;
+    /// Drops what's heard from `end` of the recording on: before something
+    /// new goes there, as what was there can't come back.
+    pub fn forget_after(&mut self, end: Micros) {
         for r in &mut self.covered {
             r.1 = r.1.min(end);
         }
         self.covered.retain(|r| r.0 < r.1);
-        let has = |voice: &String| {
-            let mut voices = project.voiceovers.iter().filter_map(|v| v.voice.as_ref());
-            voices.any(|v| v == voice)
-        };
-        self.voices.retain(has);
-        self.lines.retain(|l| {
-            l.start_us < l.end_us
-                && match &l.voice {
-                    Some(v) => has(v),
-                    None => l.start_us < end,
-                }
-        });
+        self.lines
+            .retain(|l| l.start_us < l.end_us && (l.voice.is_some() || l.start_us < end));
     }
 
     /// What of `project` hasn't been listened to and has sound: all of it at
@@ -183,9 +181,16 @@ impl Transcript {
         Missing { recorded, voices }
     }
 
-    /// Adds what was heard over `range` of the recording.
+    /// Adds what was heard over `range` of the recording, but for where it
+    /// has been listened to already.
     pub fn add_recorded(&mut self, range: Range, lines: Vec<Line>) {
-        self.lines.extend(lines);
+        let covered = std::mem::take(&mut self.covered);
+        let new = |l: &Line| {
+            let middle = l.start_us.midpoint(l.end_us);
+            !covered.iter().any(|c| c.0 <= middle && middle < c.1)
+        };
+        self.lines.extend(lines.into_iter().filter(new));
+        self.covered = covered;
         self.covered.push(range);
         self.covered.sort_by_key(|r| r.0);
         self.covered.dedup_by(|b, a| {
@@ -198,8 +203,12 @@ impl Transcript {
         self.sort();
     }
 
-    /// Adds what was heard in the voiceover's file `voice`.
+    /// Adds what was heard in the voiceover's file `voice`, unless that has
+    /// been listened to already.
     pub fn add_voice(&mut self, voice: String, lines: Vec<Line>) {
+        if self.voices.contains(&voice) {
+            return;
+        }
         self.lines.extend(lines);
         self.voices.push(voice);
         self.sort();
@@ -737,15 +746,35 @@ mod tests {
         assert!(t.missing(&p).is_empty());
         assert_eq!(t.covered, [Range(0, 25 * S)]);
 
-        // Taken out again: something else may get their time and names.
+        // Taken out again: something else may get their time and names, so
+        // they aren't saved, but undoing that brings them back.
         p.take_addition(20 * S);
-        p.voiceovers.clear();
-        t.forget_gone(&p);
+        let voiceovers = std::mem::take(&mut p.voiceovers);
+        let kept = t.kept(&p);
         assert_eq!(
-            (t.covered.clone(), t.lines.len()),
-            (vec![Range(0, 20 * S)], 0)
+            (kept.covered, kept.lines.len(), kept.voices.len()),
+            (vec![Range(0, 20 * S)], 0, 0)
         );
-        assert!(t.voices.is_empty());
+        // Once something else goes there, only the voiceover can come back.
+        t.forget_after(20 * S);
+        p.voiceovers = voiceovers;
+        assert_eq!(t.kept(&p).lines, [said(0, S, "Voice")]);
+        assert_eq!(t.covered, [Range(0, 20 * S)]);
+    }
+
+    #[test]
+    fn what_two_heard_is_added_once() {
+        let (_, mut t) = demo();
+        let before = t.clone();
+        t.add_recorded(Range(0, 20 * S), before.lines.clone());
+        assert_eq!(t, before);
+        // Only what's past what was heard.
+        let more = vec![line(16 * S, 18 * S, "Bye!"), line(21 * S, 22 * S, "New")];
+        t.add_recorded(Range(15 * S, 25 * S), more);
+        assert_eq!(t.lines.len(), 5);
+        t.add_voice("voice-1.m4a".into(), vec![said(0, S, "Voice")]);
+        t.add_voice("voice-1.m4a".into(), vec![said(0, S, "Voice")]);
+        assert_eq!((t.lines.len(), t.voices.len()), (6, 1));
     }
 
     #[test]

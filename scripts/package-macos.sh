@@ -49,6 +49,16 @@ export CARGO_TARGET_DIR="$root/target/package"
 PKG_CONFIG_PATH="$ffmpeg_prefix/lib/pkgconfig" PKG_CONFIG_LIBDIR="$ffmpeg_prefix/lib/pkgconfig" \
     cargo build --release -p visor
 
+# A C++ library built for a newer macOS links what older ones don't have, and
+# then Visor doesn't start there at all.
+oldest="$(sed -n '/LSMinimumSystemVersion/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' packaging/macos/Info.plist)"
+too_new="$(find "$CARGO_TARGET_DIR/release/build" -path '*whisper-rs-sys*/out/lib/*.a' -exec otool -l {} + |
+    awk -v oldest="$oldest" '$1 == "minos" && $2 + 0 > oldest + 0 {print $2}' | sort -u)"
+[ -n "$oldest" ] && [ -z "$too_new" ] || {
+    echo "error: the speech engine is built for macOS $too_new, not $oldest" >&2
+    exit 1
+}
+
 echo "==> Assembling $app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"

@@ -117,7 +117,7 @@ impl App {
         Ok((editor, project, t))
     }
 
-    fn is_agent_transcribing(&self, dir: &Path) -> bool {
+    pub(crate) fn is_agent_transcribing(&self, dir: &Path) -> bool {
         self.agent.borrow().transcribing.iter().any(|d| d == dir)
     }
 
@@ -270,6 +270,9 @@ impl App {
                         .and_then(|heard| {
                             app.agent_transcribed(&dir, &project, heard, language, again)
                         });
+                    if let (Err(e), Some(editor)) = (&answer, app.editor_for(&dir)) {
+                        editor.agent_transcribing_failed(e);
+                    }
                     // A rename held meanwhile may move the folder now.
                     if let (Ok(v), Some(to)) = (&mut answer, app.copy_finished(&dir)) {
                         agent_edits::moved(v, &dir, &to);

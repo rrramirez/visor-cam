@@ -161,6 +161,7 @@ fn selected_transcript_lines_take_the_keys_that_act_on_them() {
     let lines = vec![crate::TranscriptLine::default(); 3];
     ui.set_tr_lines(slint::ModelRc::new(slint::VecModel::from(lines)));
     ui.set_tr_made(true);
+    ui.set_has_audio(true);
     // None selected: the keys do what they always do.
     press(&ui, Key::Backspace);
     assert_eq!(done.take(), ["delete"]);
@@ -188,4 +189,10 @@ fn selected_transcript_lines_take_the_keys_that_act_on_them() {
     ui.set_tr_one(1);
     press(&ui, Key::Return);
     assert_eq!(ui.get_tr_editing(), 1);
+    press(&ui, "x");
+    // Something else takes the keyboard: what was typed is kept.
+    ui.invoke_focus_name();
+    update_timers_and_animations();
+    assert_eq!(done.take(), ["correct"]);
+    assert_eq!(ui.get_tr_editing(), -1);
 }

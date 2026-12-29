@@ -68,6 +68,8 @@ pub struct EditorWindow {
     vo: RefCell<Option<Vo>>,
     /// What's said in it, and the section that shows it.
     transcript: RefCell<visor_core::Transcript>,
+    /// The transcript as it's saved.
+    saved_transcript: RefCell<visor_core::Transcript>,
     section: RefCell<transcript::Section>,
     /// The language picked to transcribe in; `None` to detect it.
     language: RefCell<Option<String>>,
@@ -520,6 +522,7 @@ impl EditorWindow {
                 dropped: Rc::default(),
                 vo: RefCell::default(),
                 transcript: RefCell::default(),
+                saved_transcript: RefCell::default(),
                 section: RefCell::default(),
                 language: RefCell::default(),
                 me: weak.clone(),
@@ -1043,6 +1046,8 @@ impl EditorWindow {
         if let Some(cancel) = self.pauses_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
+        // A line being corrected is kept, as when clicking elsewhere.
+        self.ui.invoke_finish_correcting(true);
         self.stop_transcribing();
         if let Some(job) = self.adding.take() {
             job.cancel.store(true, Ordering::SeqCst);
@@ -2127,6 +2132,8 @@ impl EditorWindow {
             tracing::error!("saving project.json failed: {e}");
             *self.save_error.borrow_mut() = Some(e.to_string());
         }
+        // Undoing can take out something that was transcribed, or put it back.
+        self.save_transcript();
     }
 
     fn refresh_edit_ui(&self) {

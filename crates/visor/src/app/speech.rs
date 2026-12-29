@@ -280,9 +280,8 @@ fn same_sound(before: &Project, now: &Project, heard: &Heard) -> bool {
                     .map(|p| (p.start, p.file))
                     .collect()
             };
-            // Undone and not replaced is fine too: those lines go.
-            let now = of(now);
-            now.is_empty() || of(before) == now
+            // Undone and not replaced is fine too: it can be redone.
+            range.0 >= now.duration_us || of(before) == of(now)
         })
     })
 }
@@ -305,7 +304,7 @@ pub fn keep(
         *t = Transcript::default();
     }
     t.language = language;
-    heard.add_to(t, project);
+    heard.add_to(t);
     Ok(())
 }
 
@@ -351,6 +350,11 @@ mod tests {
         assert!(same_sound(&before, &before, &heard));
         assert!(same_sound(&before, &with(None), &heard));
         assert!(!same_sound(&before, &with(Some("mic-3.m4a")), &heard));
+        // Something silent there instead.
+        let mut silent = with(None);
+        silent.begin_take(Tracks::default());
+        silent.finish_take(10, Vec::new());
+        assert!(!same_sound(&before, &silent, &heard));
     }
 
     #[test]

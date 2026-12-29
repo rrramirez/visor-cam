@@ -53,6 +53,8 @@ enum Stage {
     Running = 3,
 }
 
+const OTHER_MODEL: &str = "The other speech model is being downloaded. Try again once it's here.";
+
 /// `chosen` after clicking row `i`: with ⇧, everything from the row last
 /// clicked without it; with ⌘, as before but for that row.
 fn click(chosen: &mut BTreeSet<usize>, anchor: &mut usize, i: usize, shift: bool, toggle: bool) {
@@ -116,13 +118,10 @@ impl EditorWindow {
             {
                 let mut s = e.section.borrow_mut();
                 s.asking = false;
-                s.then_transcribe = yes;
             }
             e.show_transcript_state();
             if yes {
-                let app = app();
-                let model = app.settings.borrow().speech_model();
-                app.download_model(model);
+                e.download_then_transcribe();
             }
         });
         on!(on_tr_language_chosen, |e, i| {
@@ -205,7 +204,9 @@ impl EditorWindow {
             None => app().settings.borrow().transcript_language.clone(),
         };
         *self.language.borrow_mut() = language;
-        *self.transcript.borrow_mut() = made.unwrap_or_default();
+        let made = made.unwrap_or_default();
+        *self.saved_transcript.borrow_mut() = made.clone();
+        *self.transcript.borrow_mut() = made;
     }
 
     /// Transcribes a recording that was just made, if the user has that on.
@@ -226,12 +227,19 @@ impl EditorWindow {
         if self.section.borrow().running.is_some() {
             return;
         }
+        let app = app();
         {
             let mut s = self.section.borrow_mut();
             s.again = again;
             s.note.clear();
+            if app.is_agent_transcribing(&self.dir) {
+                s.note = "An agent is having it transcribed. It'll show here once done.".into();
+            }
         }
-        let app = app();
+        if app.is_agent_transcribing(&self.dir) {
+            self.show_transcript_state();
+            return;
+        }
         let model = app.settings.borrow().speech_model();
         match app.model_state(model) {
             ModelState::Ready => self.start_transcribing(),
@@ -244,6 +252,21 @@ impl EditorWindow {
                 self.show_transcript_state();
             }
         }
+    }
+
+    fn download_then_transcribe(&self) {
+        let app = app();
+        let model = app.settings.borrow().speech_model();
+        {
+            let mut s = self.section.borrow_mut();
+            let other = app.downloading_other(model);
+            s.then_transcribe = !other;
+            if other {
+                s.note = OTHER_MODEL.into();
+            }
+        }
+        self.show_transcript_state();
+        app.download_model(model);
     }
 
     fn start_transcribing(&self) {
@@ -367,8 +390,15 @@ impl EditorWindow {
             }
         }
         self.save_transcript();
+        self.section.borrow_mut().note.clear();
         self.refresh_edit_ui();
         Ok(())
+    }
+
+    /// An agent had it transcribed in the background, and that failed.
+    pub fn agent_transcribing_failed(&self, why: &str) {
+        self.section.borrow_mut().note = why.into();
+        self.show_transcript_state();
     }
 
     pub fn transcribing(&self) -> bool {
@@ -433,10 +463,11 @@ impl EditorWindow {
             ModelState::Missing if waiting => {
                 let mut s = self.section.borrow_mut();
                 s.then_transcribe = false;
-                s.note = app
-                    .download_failed()
-                    .map(util::capitalized)
-                    .unwrap_or_default();
+                s.note = match app.download_failed() {
+                    // The user chose another one meanwhile.
+                    _ if app.downloading_other(model) => OTHER_MODEL.into(),
+                    failed => failed.map(util::capitalized).unwrap_or_default(),
+                };
             }
             _ => {}
         }
@@ -623,16 +654,25 @@ impl EditorWindow {
     /// Before something new goes in at the recording's end: what was said in
     /// an addition undone there can't come back.
     pub(super) fn forget_undone_lines(&self) {
-        let project = self.project.borrow();
-        self.transcript.borrow_mut().forget_gone(&project);
+        let end = self.project.borrow().duration_us;
+        self.transcript.borrow_mut().forget_after(end);
     }
 
+    /// Saves what of the transcript goes with the project as it is, if that
+    /// changed.
     pub(super) fn save_transcript(&self) {
-        let t = self.transcript.borrow();
-        if let Err(e) = t.save(&self.dir, &self.project.borrow()) {
-            tracing::error!("saving the transcript failed: {e}");
-            self.section.borrow_mut().note = format!("Couldn't save the transcript: {e}");
-            *self.save_error.borrow_mut() = Some(e.to_string());
+        let project = self.project.borrow();
+        let kept = self.transcript.borrow().kept(&project);
+        if kept == *self.saved_transcript.borrow() {
+            return;
+        }
+        match kept.save(&self.dir, &project) {
+            Ok(()) => *self.saved_transcript.borrow_mut() = kept,
+            Err(e) => {
+                tracing::error!("saving the transcript failed: {e}");
+                self.section.borrow_mut().note = format!("Couldn't save the transcript: {e}");
+                *self.save_error.borrow_mut() = Some(e.to_string());
+            }
         }
     }
 

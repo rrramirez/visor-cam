@@ -20,8 +20,8 @@ pub struct Heard {
 }
 
 impl Heard {
-    /// Adds it to `transcript`, without what `project` has lost since.
-    pub fn add_to(self, transcript: &mut Transcript, project: &Project) {
+    /// Adds it to `transcript`.
+    pub fn add_to(self, transcript: &mut Transcript) {
         if self.language.is_some() {
             transcript.heard = self.language;
         }
@@ -31,7 +31,6 @@ impl Heard {
         for (voice, lines) in self.voices {
             transcript.add_voice(voice, lines);
         }
-        transcript.forget_gone(project);
     }
 }
 
