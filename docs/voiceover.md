@@ -118,6 +118,9 @@ can't record voiceovers.
   borrowed".
 - A device the recorder panel already has open is shared (`App::shared_mic`,
   `shared_camera`) rather than opened twice, which may fail.
+- Reading past a track's last sound (a voiceover's end, a take without a mic): the reader has
+  ended with nothing read, and `AudioMix::read` has to seek again when asked for something
+  earlier, as moved clips and the player do.
 - A part starting partway into its file: the readers seek there when they move into it.
   Decoding from the file's start would give the same result (what comes before the offset
   is dropped) but take as long as everything before it, at each piece, while playing.

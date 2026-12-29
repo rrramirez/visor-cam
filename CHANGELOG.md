@@ -14,6 +14,7 @@ is also what the update window shows.
 - **Voiceovers come with Add video:** a recording you add to another now brings its voiceovers, voice and camera, over the same moments and at the same *Clip sound*. They're listed after the recording's own, and **⌘Z** takes them out with the rest. Agents' `add_video` and `visor add` bring them too.
 
 ### Fixed
+- Sound could go missing for the rest of a video, played or exported, after a piece without any sound (recorded with *Record more* without a microphone, say) that plays before earlier ones. A voiceover could go silent in the editor too, once you had put the playhead well past it and gone back.
 - If Visor quit while adding a long video or recording, files already copied could stay in the recording's folder unused. Opening the recording now removes what such a copy left.
 
 ## 0.10.0

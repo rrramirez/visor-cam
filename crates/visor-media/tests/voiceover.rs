@@ -109,6 +109,37 @@ fn a_voiceover_is_heard_over_a_quieter_video_and_its_camera_seen() {
 }
 
 #[test]
+fn sound_goes_on_after_a_take_without_any() {
+    // 8 s narrated over 2-3 s, with a silent take, recorded last, put in at
+    // 1 s: it plays before most of the sound, and is far enough past it to
+    // be sought.
+    let (dir, mut p) = project("voiceover-silent-take", 8);
+    write_tone(&dir.join("voice-1.m4a"), S, 0.3);
+    p.voiceovers.push(Voiceover {
+        pieces: vec![VoicePiece {
+            start_us: 2 * S,
+            end_us: 3 * S,
+            file_us: 0,
+        }],
+        voice: Some("voice-1.m4a".into()),
+        camera: None,
+        clip_sound: 0.0,
+    });
+    add_take(&dir, &mut p, 1, (640, 360), false);
+    p.takes[0].tracks.mic = None;
+    p.takes[0].tracks.system = None;
+    p.edit.split(S);
+    p.edit.move_clip(2, 1);
+    let out = exported(&dir, &p, "out.mp4");
+    let heard = [(0.2, 0.8), (1.3, 1.8), (2.2, 2.8), (3.3, 3.7), (4.3, 4.8)]
+        .map(|(from, to)| peak(&out, from, to));
+    assert!(heard[0] > 0.5 && heard[1] < 0.01, "{heard:?}");
+    assert!(heard[2] > 0.5 && heard[4] > 0.5, "{heard:?}");
+    assert!((heard[3] - 0.3).abs() < 0.05, "{heard:?}");
+    common::cleanup(&dir);
+}
+
+#[test]
 fn an_added_recordings_voiceover_is_heard_in_the_export() {
     // Another recording, 4 s, its first second deleted, narrated over
     // 2-3 s from 1 s into the voice (loud before that), its sound a
