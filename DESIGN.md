@@ -216,7 +216,8 @@ cancelled (a partial file is deleted).
    device, mic device, system audio on/off, per-app audio target. Start.
 3. **Area selector**: full-screen transparent overlay to drag (and move) a
    rectangle, with its pixel size shown; Enter confirms, Esc cancels.
-4. **Countdown**: a 3-2-1 overlay, which can be skipped.
+4. **Countdown**: a 3-2-1 overlay, which can be skipped, with corner marks
+   closing in on what will be recorded.
 5. **Floating control bar**: timer, pause/resume, stop, discard. Always on
    top and excluded from capture.
 6. **Camera bubble**: live camera preview, draggable and resizable. Its final

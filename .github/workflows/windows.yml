@@ -83,6 +83,7 @@ jobs:
           Copy-Item target\release\visor.exe $stage
           Copy-Item C:\ffmpeg-min\bin\*.dll $stage
           Copy-Item LICENSE "$stage\LICENSE.txt"
+          Copy-Item crates/visor/ui/fonts/*-OFL.txt $stage
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup --no-progress -y

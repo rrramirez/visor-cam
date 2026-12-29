@@ -18,7 +18,7 @@ use visor_media::{ExportFormat, ExportOptions};
 use crate::app::{app, post};
 use crate::platform;
 use crate::util;
-use crate::{BlurBand, BlurRow, Clip, Editor, Gone, MarkerMark, Thumb, Tick};
+use crate::{BlurBand, BlurRow, Clip, Editor, Gone, MarkerMark, Theme, Thumb, Tick};
 
 mod transcript;
 
@@ -546,6 +546,7 @@ impl EditorWindow {
         this.refresh_edit_ui();
         this.load_previews();
         ui.show()?;
+        platform::blend_title_bar(&ui, ui.global::<Theme>().get_surface());
         if name_first {
             // Focus belongs to the window, so it is in place whenever the
             // window becomes active.

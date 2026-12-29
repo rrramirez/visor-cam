@@ -106,6 +106,8 @@ pub struct WindowInfo {
     pub title: String,
     pub app: String,
     pub pid: i32,
+    /// Where it was when listed, in global logical coordinates, where known.
+    pub frame: Option<Rect>,
 }
 
 #[derive(Debug, Clone)]

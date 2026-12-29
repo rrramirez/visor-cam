@@ -1,6 +1,6 @@
-import { ComboBox, LineEdit, ProgressIndicator, ScrollView, Switch } from "std-widgets.slint";
+import { ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
-import { PillButton, SectionLabel } from "widgets.slint";
+import { PillButton, ProgressBar, SectionLabel, Switch } from "widgets.slint";
 
 component Field inherits HorizontalLayout {
     in property <string> label;
@@ -21,6 +21,7 @@ export component Preferences inherits Window {
     min-height: 400px;
     background: Theme.bg;
     default-font-size: Theme.font;
+    default-font-family: "Geist";
 
     in property <string> save-dir;
     in-out property <int> fps-index;
@@ -171,7 +172,7 @@ export component Preferences inherits Window {
                 }
                 HorizontalLayout {
                     spacing: 10px;
-                    if root.model-state == 1: ProgressIndicator {
+                    if root.model-state == 1: ProgressBar {
                         y: (parent.height - self.height) / 2;
                         progress: root.model-progress;
                     }

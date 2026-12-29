@@ -116,6 +116,7 @@ impl Backend for WinBackend {
                 title: w.title,
                 app,
                 pid: w.pid as i32,
+                frame: None,
             });
         }
         let mut apps: Vec<AppInfo> = names

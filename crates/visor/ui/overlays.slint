@@ -1,5 +1,5 @@
 import { Theme, Glyph, Icons } from "theme.slint";
-import { IconButton, PillButton } from "widgets.slint";
+import { CornerMarks, IconButton, PillButton } from "widgets.slint";
 
 // Full-display overlay for dragging out a capture area.
 export component AreaSelector inherits Window {
@@ -7,6 +7,13 @@ export component AreaSelector inherits Window {
     always-on-top: true;
     background: transparent;
     title: "Select area";
+    default-font-family: "Geist";
+
+    // Fixed, so the window isn't resizable (see ScreenHighlight).
+    in property <length> display-width: 800px;
+    in property <length> display-height: 600px;
+    width: display-width;
+    height: display-height;
 
     // Selection in window coordinates.
     in-out property <length> sel-x;
@@ -83,9 +90,17 @@ export component AreaSelector inherits Window {
         y: root.sel-y - 1px;
         width: root.sel-w + 2px;
         height: root.sel-h + 2px;
-        border-width: 2px;
-        border-color: white;
+        border-width: 1px;
+        border-color: Theme.text;
         background: transparent;
+        CornerMarks {
+            x: -3px;
+            y: -3px;
+            width: parent.width + 6px;
+            height: parent.height + 6px;
+            arm: min(22px, min(self.width, self.height) / 3);
+            line: 3px;
+        }
     }
 
     if root.has-selection: Rectangle {
@@ -94,14 +109,15 @@ export component AreaSelector inherits Window {
         width: bar.preferred-width;
         height: 46px;
         border-radius: 23px;
-        background: #1d1f23f0;
+        background: Theme.overlay;
         bar := HorizontalLayout {
             padding: 6px;
             padding-left: 16px;
             spacing: 8px;
             Text {
                 text: round(root.sel-w / 1px * root.scale) + " × " + round(root.sel-h / 1px * root.scale);
-                color: Theme.muted;
+                color: Theme.text;
+                font-family: Theme.readout;
                 vertical-alignment: center;
                 font-size: Theme.font-small;
             }
@@ -114,7 +130,7 @@ export component AreaSelector inherits Window {
         width: hint.preferred-width + 32px;
         height: 44px;
         border-radius: 22px;
-        background: #1d1f23f0;
+        background: Theme.overlay;
         hint := Text {
             text: "Drag to select an area  ·  Enter to confirm  ·  Esc to cancel";
             color: Theme.text;
@@ -128,6 +144,7 @@ export component Countdown inherits Window {
     always-on-top: true;
     background: transparent;
     title: "Countdown";
+    default-font-family: "Geist";
     width: 180px;
     height: 180px;
     in property <int> value: 3;
@@ -149,29 +166,70 @@ export component Countdown inherits Window {
 
     Rectangle {
         border-radius: self.width / 2;
-        background: #141518e6;
-        border-width: 3px;
-        border-color: Theme.record;
+        width: 164px;
+        height: 164px;
+        background: Theme.overlay;
+        border-width: 1px;
+        border-color: Theme.border;
         Text {
             text: root.value;
-            font-size: 84px;
-            font-weight: 700;
-            color: white;
+            font-family: Theme.readout;
+            font-size: 76px;
+            color: Theme.text;
         }
         if root.can-cancel: Text {
             y: 24px;
             text: "esc to cancel";
             font-size: Theme.font-small;
-            color: Theme.faint;
+            color: Theme.muted;
         }
         Text {
             y: parent.height - 34px;
             text: "click to skip";
             font-size: Theme.font-small;
-            color: Theme.faint;
+            color: Theme.muted;
         }
     }
+    CornerMarks { }
     TouchArea { clicked => { root.skip(); } }
+}
+
+// Marks that close in, second by second, on what will be recorded. Shown
+// with the countdown, over the screen around it; clicks pass through.
+export component CaptureMarks inherits Window {
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    title: "Visor capture marks";
+    // Fixed, so the window isn't resizable (see ScreenHighlight).
+    in property <length> overlay-width: 800px;
+    in property <length> overlay-height: 600px;
+    width: overlay-width;
+    height: overlay-height;
+    // Where the marks end up, and how far out they start.
+    in property <length> target-x;
+    in property <length> target-y;
+    in property <length> target-width;
+    in property <length> target-height;
+    in property <length> travel;
+    // The countdown's length and what's left of it.
+    in property <int> total: 3;
+    in property <int> value: 3;
+    // Not drawn before the window is where it belongs.
+    in property <bool> placed;
+
+    // At the last second they're there.
+    property <length> out: !placed ? travel : travel * max(0, value - 1) / total;
+    animate out { duration: 450ms; easing: ease-out; }
+
+    if root.placed: CornerMarks {
+        x: root.target-x - root.out;
+        y: root.target-y - root.out;
+        width: root.target-width + root.out * 2;
+        height: root.target-height + root.out * 2;
+        arm: min(44px, min(root.target-width, root.target-height) / 3);
+        line: 4px;
+    }
 }
 
 // Floating recording controls.
@@ -180,6 +238,7 @@ export component ControlBar inherits Window {
     always-on-top: true;
     background: transparent;
     title: "Visor recording";
+    default-font-family: "Geist";
     // An AI agent started this recording (see app::agent).
     in property <bool> agent;
     out property <length> bar-width: root.agent ? 344px : 280px;
@@ -206,7 +265,7 @@ export component ControlBar inherits Window {
 
     Rectangle {
         border-radius: self.height / 2;
-        background: #141518f2;
+        background: Theme.overlay;
         border-width: 1px;
         border-color: Theme.border;
 
@@ -231,8 +290,8 @@ export component ControlBar inherits Window {
             Text {
                 text: root.note != "" ? root.note : root.paused ? "Paused " + root.elapsed : root.elapsed;
                 color: Theme.text;
+                font-family: Theme.readout;
                 font-size: Theme.font-large;
-                font-weight: 600;
                 vertical-alignment: center;
                 min-width: 74px;
             }
@@ -269,7 +328,7 @@ export component ControlBar inherits Window {
                 size: 36px;
                 icon: Icons.stop;
                 filled: true;
-                tint: white;
+                tint: Theme.on-record;
                 fill-color: Theme.record;
                 tooltip: "Stop and edit";
                 clicked => { root.stop(); }
@@ -351,6 +410,7 @@ export component ScreenHighlight inherits Window {
     no-frame: true;
     background: transparent;
     title: "Visor screen highlight";
+    default-font-family: "Geist";
     in property <string> display-name;
     // The display's size. Fixed, so the window isn't resizable: AppKit
     // shrinks resizable windows to fit between the menu bar and the Dock.
@@ -380,13 +440,13 @@ export component ScreenHighlight inherits Window {
             Glyph {
                 y: (parent.height - self.height) / 2;
                 icon: Icons.monitor;
-                color: white;
+                color: Theme.on-record;
                 width: 16px;
                 height: 16px;
             }
             Text {
                 text: root.display-name + " will be recorded";
-                color: white;
+                color: Theme.on-record;
                 font-size: Theme.font;
                 font-weight: 600;
                 vertical-alignment: center;

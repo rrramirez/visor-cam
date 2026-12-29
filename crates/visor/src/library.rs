@@ -11,7 +11,7 @@ use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use visor_core::library::Entry;
 
 use crate::app::{app, post};
-use crate::{Library, RecordingCard, platform, util};
+use crate::{Library, RecordingCard, Theme, platform, util};
 
 /// How tall cached thumbnails are, in pixels: sharp on a 2x display.
 pub const THUMB_HEIGHT: u32 = 360;
@@ -160,6 +160,7 @@ pub fn cache_dir() -> PathBuf {
 impl LibraryWindow {
     pub fn new() -> anyhow::Result<Rc<Self>> {
         let ui = Library::new()?;
+        platform::blend_title_bar(&ui, ui.global::<Theme>().get_bg());
         ui.set_file_manager(platform::FILE_MANAGER.into());
         // One thread renders thumbnails, one at a time, so a big library
         // doesn't take over the computer.
