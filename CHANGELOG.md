@@ -16,6 +16,7 @@ is also what the update window shows.
 
 ### Fixed
 - Sound could go missing for the rest of a video, played or exported, after a piece without any sound (recorded with *Record more* without a microphone, say) that plays before earlier ones. A voiceover could go silent in the editor too, once you had put the playhead well past it and gone back.
+- **← →** on a clip's edge moves it a single frame everywhere: right at the end of a recording it stayed put, and on a two-frame clip it deleted the clip.
 - If Visor quit while adding a long video or recording, files already copied could stay in the recording's folder unused. Opening the recording now removes what such a copy left.
 
 ## 0.10.0

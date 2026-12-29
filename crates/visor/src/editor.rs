@@ -1422,7 +1422,7 @@ impl EditorWindow {
             .enumerate()
             .filter(|&(i, _)| i != index);
         let mut t = t;
-        let near = |a: Micros, b: Micros| self.frames_at(a.abs_diff(b) as f64) < 1.0;
+        let near = |a, b| under_a_frame(a, b, self.fps());
         if end {
             let next = others.map(|(_, o)| o.0).filter(|&s| s >= r.1).min();
             let next = next.unwrap_or(bounds.1).min(bounds.1);
@@ -3470,6 +3470,13 @@ fn snap_to_clip_edge(layout: &Layout, t: Micros, tolerance: Micros) -> Micros {
         .unwrap_or(t)
 }
 
+/// Whether `a` and `b` are less than a frame apart. Times are rounded to
+/// the microsecond, so two frames next to each other can measure a hair
+/// less than one apart: they aren't.
+fn under_a_frame(a: Micros, b: Micros, fps: f64) -> bool {
+    a.abs_diff(b) as f64 * fps / 1_000_000.0 < 0.99
+}
+
 /// The source time clip `index`'s start (or `end`) goes to when dragged to
 /// timeline time `at`: as far along the recording as it moved on the
 /// timeline, over what was removed next to it.
@@ -3985,6 +3992,18 @@ mod tests {
         assert_eq!(clip_edge_source(&edit, &l, 1, false, 55), Some(5));
         assert_eq!(clip_edge_source(&edit, &l, 1, false, -50), Some(0));
         assert_eq!(clip_edge_source(&edit, &l, 2, false, 0), None);
+    }
+
+    #[test]
+    fn frames_next_to_each_other_are_a_whole_frame_apart() {
+        for fps in [24.0, 29.97, 30.0, 59.94, 60.0] {
+            let at = |n: u32| (f64::from(n) * 1_000_000.0 / fps).round() as Micros;
+            for n in 0..200 {
+                assert!(!under_a_frame(at(n), at(n + 1), fps), "{fps}, {n}");
+                assert!(!under_a_frame(at(n + 1), at(n), fps), "{fps}, {n}");
+            }
+            assert!(under_a_frame(0, at(1) * 9 / 10, fps));
+        }
     }
 
     #[test]
