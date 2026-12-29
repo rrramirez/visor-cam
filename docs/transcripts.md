@@ -85,7 +85,8 @@ it changed. Before something new is added at the end, what was undone there is f
   it was built on. On x86 it needs AVX2, checked before loading (`can_run`).
 - `MACOSX_DEPLOYMENT_TARGET` (`.cargo/config.toml`) has to be the oldest macOS Visor runs on:
   otherwise the engine is built for the build machine's, links a Metal class older ones lack, and
-  Visor doesn't even start there. `package-macos.sh` checks it.
+  Visor doesn't even start there. `package-macos.sh` checks it. The checks of the
+  running macOS this turns on call into clang's runtime, which `visor-speech/build.rs` links.
 - In a language `ComboBox`, arrow keys change the choice at each press, so picking one doesn't
   start anything.
 
