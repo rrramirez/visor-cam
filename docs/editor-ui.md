@@ -157,8 +157,10 @@ space.
 
 ## Tests
 
-The editor itself has no UI tests: its logic is tested where it lives
-(`visor-core` for edits, `visor-media` for player and export), plus a few
-pure helpers in `editor.rs`. Changes to the timeline are checked live by
+The editor's logic is tested where it lives (`visor-core` for edits,
+`visor-media` for player and export), plus a few pure helpers in `editor.rs`.
+Keyboard shortcuts are tested in the window itself, without a screen
+(`editor_keys_tests.rs`, with Slint's testing backend, whose version has to
+match `slint`'s exactly). Changes to the timeline are checked live by
 opening a recording in a test home (`HOME=<temp> visor --edit <folder>`) and
 looking at a screenshot.

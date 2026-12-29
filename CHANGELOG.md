@@ -17,6 +17,7 @@ is also what the update window shows.
 - **Voiceovers come with Add video:** a recording you add to another now brings its voiceovers, voice and camera, over the same moments and at the same *Clip sound*. They're listed after the recording's own, and **⌘Z** takes them out with the rest. Agents' `add_video` and `visor add` bring them too.
 
 ### Fixed
+- Keys edited the video behind the "Your video is ready" message: **⌫** deleted the selection, **C** cut, **R** started *Record more*. Only **Esc**, which closes it, does anything there now.
 - Keyboard shortcuts (**Space**, **C**, **⌘Z**) stopped working in the editor after changing the whole video's speed, until you clicked elsewhere.
 - A voiceover recorded over several clips could click where it went from one to the next and fall behind the picture, a little more with every clip. A few milliseconds of sound from the end of a take could also be heard at the start of what was recorded after it.
 - Sound could go missing for the rest of a video, played or exported, after a piece without any sound (recorded with *Record more* without a microphone, say) that plays before earlier ones. A voiceover could go silent in the editor too, once you had put the playhead well past it and gone back.

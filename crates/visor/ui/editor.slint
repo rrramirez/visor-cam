@@ -676,6 +676,8 @@ export component Editor inherits Window {
     callback done();
 
     forward-focus: keys;
+    // Out of a name being typed: the message has the keyboard.
+    changed export-card => { if (root.export-card) { keys.focus(); } }
     keys := FocusScope {
         key-released(event) => {
             if (root.pending-marker >= 0) {
@@ -685,6 +687,12 @@ export component Editor inherits Window {
             reject
         }
         key-pressed(event) => {
+            // The export's message covers everything else: Esc closes it, and
+            // no other key does anything.
+            if (root.export-card) {
+                if (event.text == Key.Escape) { root.export-card = false; return accept; }
+                return reject;
+            }
             // Recording a voiceover: Esc throws it away, Space stops it.
             if (root.vo-recording || root.vo-countdown > 0) {
                 if (event.text == Key.Escape) { root.cancel-voiceover(); }
@@ -730,11 +738,6 @@ export component Editor inherits Window {
             if (event.text == Key.RightArrow && root.active-edge >= 0) { root.nudge-edge(event.modifiers.shift ? 10 : 1, event.repeat); return accept; }
             if (event.text == Key.LeftArrow) { root.step(event.modifiers.shift ? -10 : -1); return accept; }
             if (event.text == Key.RightArrow) { root.step(event.modifiers.shift ? 10 : 1); return accept; }
-            if (event.text == Key.Escape && root.export-card) {
-                root.export-card = false;
-                return accept;
-            }
-            if (root.export-card) { return reject; }
             if (event.text == Key.Escape && root.blur-edge >= 0) {
                 root.blur-edge = -1;
                 return accept;
