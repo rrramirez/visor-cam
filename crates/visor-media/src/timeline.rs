@@ -231,10 +231,14 @@ impl AudioMix {
         let mut mixed = vec![0f32; len * ch];
         for t in &mut self.tracks {
             let end_of_buffer = t.start + (t.buffer.len() / ch) as i64;
-            if t.primed && (at < t.start || at > end_of_buffer + AUDIO_SEEK_THRESHOLD) {
+            // Also after a seek past the track's last sound, which ends it
+            // with nothing read: what's before that can still be asked for.
+            if (t.primed || t.ended) && (at < t.start || at > end_of_buffer + AUDIO_SEEK_THRESHOLD)
+            {
                 t.reader
                     .seek((at as u128 * 1_000_000 / u128::from(SAMPLE_RATE)) as Micros)?;
                 t.buffer.clear();
+                t.start = at;
                 t.primed = false;
                 t.ended = false;
             }
@@ -320,5 +324,66 @@ mod tests {
             vec![(11_000, 1_000), (24_000, 1_000)]
         );
         assert_eq!(map.pieces(35_000, 5_000), vec![(47_000, 1_000)]);
+    }
+
+    /// As the player does when the playhead is put after the last sound
+    /// (past a voiceover, say) and then back.
+    #[test]
+    fn sound_is_heard_again_after_reading_past_its_end() {
+        let dir = std::env::temp_dir().join(format!("visor-mix-back-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("voice-1.m4a");
+        let mut w = crate::audio_writer::AudioWriter::create(&path).unwrap();
+        for i in 0..100u64 {
+            let samples = (0..480)
+                .flat_map(|n| [if n / 48 % 2 == 0 { 0.3 } else { -0.3 }; 2])
+                .collect();
+            let buf = visor_core::AudioBuffer {
+                host_ts: 0,
+                sample_rate: SAMPLE_RATE,
+                channels: CHANNELS,
+                samples,
+            };
+            w.write(&buf, i * 10_000).unwrap();
+        }
+        w.finish(1_000_000).unwrap();
+        // 1 s of voice from 1 s, in a recording of 9 s.
+        let part = |start, end, file: Option<&str>| visor_core::Part {
+            start,
+            end,
+            file: file.map(Into::into),
+            offset: 0,
+        };
+        let parts = [
+            part(0, 1_000_000, None),
+            part(1_000_000, 2_000_000, Some("voice-1.m4a")),
+            part(2_000_000, 9_000_000, None),
+        ];
+        let reader = AudioReader::open_parts(&dir, &parts).unwrap();
+        let mut mix = AudioMix::with_duck(vec![(reader, false)], None);
+        let rate = i64::from(SAMPLE_RATE);
+        let mut loud = |tenths: i64| {
+            let read = mix.read(tenths * rate / 10, 4_800).unwrap();
+            read.iter().any(|s| s.abs() > 0.1)
+        };
+        assert!(loud(15));
+        for past in [50, 51, 80, 30] {
+            assert!(!loud(past), "{past}");
+        }
+        assert!(loud(15));
+        assert!(!loud(5) && loud(12));
+        // Likewise a recording's own sound, before a take without any.
+        let parts = [
+            part(0, 1_000_000, Some("voice-1.m4a")),
+            part(1_000_000, 9_000_000, None),
+        ];
+        let reader = AudioReader::open_parts(&dir, &parts).unwrap();
+        let mut mix = AudioMix::with_duck(vec![(reader, true)], None);
+        let mut loud = |tenths: i64| {
+            let read = mix.read(tenths * rate / 10, 4_800).unwrap();
+            read.iter().any(|s| s.abs() > 0.1)
+        };
+        assert!(loud(2) && !loud(80) && loud(5));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
