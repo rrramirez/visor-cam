@@ -84,11 +84,22 @@ do, and everything that shows or changes a recording uses those:
 | `EditList::bring_back` | `Project::bring_back` | a deleted image comes back as its own clip, not joined to the one before |
 | `EditList::with_clip_edge_moved` | `Project::with_clip_edge_moved` | an image stops at 60 s in all, and a recorded clip at an image's footage (`edge_bounds`) |
 | `EditList::full` (to restore) | `Project::restored` | images stay as long as they are |
-| `duration_us` (as a length) | `Project::recorded_len` | `duration_us` is where source time ends, unused footage included |
+| `duration_us` (as the timeline's length) | `Project::recorded_len` | `duration_us` is where source time ends, unused footage included; as a time (the end to trim or blur to, agents' `recorded_seconds`) it's still the one to use |
+| setting `edit` alone | `Project::carried_blurs` with it | a blur to the edge of an image goes on over what more the image shows |
 | `Layout::new` | `Layout::of` | the timeline has no place for unused footage; `display` gives the nearest edge of the image |
 
 An image whose clips are all deleted counts as its first 3 s, removed. What's
 deleted from the middle of one that still shows is simply unused.
+
+**Blurs over images.** An image shows the same picture throughout, so showing
+more of it without its blur would give away what the blur hides. Every change
+of the edit (the editor's `apply`, and the agent tools' without an editor)
+passes the blurs through `Project::carried_blurs`: one that reaches the edge of
+what shows, within a frame, goes on over what's added there, and over a deleted
+image that comes back, all of them do, as where it showed is no longer known.
+The blurs change in the same undo step (`Step::EditAndBlurs`). They don't
+shrink again with the image. An image's file has a frame a second only, so
+blurs in it go by `still_frame`'s 30 a second instead of the file's.
 
 **Chapters.** `Project::chapters` starts one at each marker, at its output
 time, sorted by when it plays, so moved clips reorder them.

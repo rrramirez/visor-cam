@@ -126,7 +126,8 @@ instead of copying it: upright (EXIF), over black, fitted into the recording's
 frame size (4096 a side at most, as hardware encoders take). The bars are part
 of the picture. The video repeats the picture every second, with a keyframe
 every 10 s and where the clip starts, so seeking is quick and it takes little
-room. How a clip shows part of it is in [edit-model.md](edit-model.md). Images
+room; blurs over part of an image don't go by those repeats (see
+[edit-model.md](edit-model.md)). How a clip shows part of it is there too. Images
 can't start a recording: its frame size is its first piece's.
 
 **Starting from videos.** *New from Video…* (menu bar), "or start from a

@@ -23,6 +23,17 @@ pub fn still_edit() -> EditList {
     edit
 }
 
+/// The frame of the video at source time `t` in one of the images' footage
+/// `stills`: from when, and until when, it's up. An image's file repeats
+/// its picture far less often than a video shows frames, so a blur over
+/// part of it goes by these.
+pub fn still_frame(stills: &[Range], t: Micros) -> Option<(Micros, Micros)> {
+    const FRAME: Micros = 1_000_000 / 30;
+    let still = stills.iter().find(|s| (s.0..s.1).contains(&t))?;
+    let start = t - (t - still.0) % FRAME;
+    Some((start, start + FRAME))
+}
+
 /// `range` without the parts of it in `holes` (in order).
 fn without(range: Range, holes: &[Range]) -> Vec<Range> {
     let mut out = Vec::new();
