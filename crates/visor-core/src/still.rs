@@ -5,7 +5,7 @@
 //! is.
 
 use crate::edit::{EditList, Range, Removed};
-use crate::project::{Blur, Part, Project, TrackKind};
+use crate::project::{Blur, MAX_SPEED, Part, Project, TrackKind};
 use crate::{Layout, Micros};
 
 /// How long an image shows when it's added.
@@ -23,15 +23,17 @@ pub fn still_edit() -> EditList {
     edit
 }
 
+/// How long a frame of an image is up, as far as its blurs go.
+const STILL_FRAME: Micros = 1_000_000 / 30;
+
 /// The frame of the video at source time `t` in one of the images' footage
 /// `stills`: from when, and until when, it's up. An image's file repeats
 /// its picture far less often than a video shows frames, so a blur over
 /// part of it goes by these.
 pub fn still_frame(stills: &[Range], t: Micros) -> Option<(Micros, Micros)> {
-    const FRAME: Micros = 1_000_000 / 30;
     let still = stills.iter().find(|s| (s.0..s.1).contains(&t))?;
-    let start = t - (t - still.0) % FRAME;
-    Some((start, start + FRAME))
+    let start = t - (t - still.0) % STILL_FRAME;
+    Some((start, start + STILL_FRAME))
 }
 
 /// `range` without the parts of it in `holes` (in order).
@@ -201,13 +203,18 @@ impl Project {
 
     /// The blurs as they're to be once the edit is `after`: what an image
     /// shows is the same picture however long it does, so a blur that lasts
-    /// to the edge of what it shows (within a frame) goes on over what's
-    /// shown past that edge. Of an image shown again after being deleted,
+    /// to the edge of what it shows goes on over what's shown past that
+    /// edge. So does one that ends a little short of it, but over the last
+    /// frame seen: else the picture would show what it hid all along. Of an image shown again after being deleted,
     /// any blur over it does, as where it showed isn't known any more.
     pub fn carried_blurs(&self, after: &EditList) -> Vec<Blur> {
         let mut blurs = self.blurs.clone();
         let fps = self.tracks.screen.as_ref().and_then(|t| t.fps);
-        let frame = 1_000_000 / Micros::from(fps.unwrap_or(30).max(1));
+        // The last frame seen is up to one of the video's before the edge,
+        // at the fastest it plays, and a blur touching the image's frame
+        // there is over all of that.
+        let frame = 1e6 / f64::from(fps.unwrap_or(30).max(1));
+        let near = (frame * MAX_SPEED).ceil() as Micros + STILL_FRAME;
         for still in self.stills() {
             let shown = Self::shown_in(&self.edit, still);
             for new in Self::shown_in(after, still)
@@ -220,10 +227,8 @@ impl Project {
                     let over = b.start_us < still.1 && b.end_us > still.0;
                     // Next to nothing that showed: as if all of it had.
                     let apart = over && !after_shown && !before_shown;
-                    let from_before =
-                        after_shown && b.start_us < new.0 && b.end_us + frame >= new.0;
-                    let from_after =
-                        before_shown && b.end_us > new.1 && b.start_us <= new.1 + frame;
+                    let from_before = after_shown && b.start_us < new.0 && b.end_us + near >= new.0;
+                    let from_after = before_shown && b.end_us > new.1 && b.start_us <= new.1 + near;
                     if apart || from_before || from_after {
                         b.start_us = b.start_us.min(new.0);
                         b.end_us = b.end_us.max(new.1);
@@ -563,6 +568,28 @@ mod tests {
         assert_eq!(times(&p.blurs)[1], Range(78 * S, 100 * S));
         // At the edge then, so over what's shown again too.
         assert_eq!(times(&p.blurs)[2], Range(78 * S, 100 * S));
+    }
+
+    #[test]
+    fn a_blur_over_every_frame_an_image_shows_goes_on() {
+        // It ends (or starts) a little short of the edge, but the frame
+        // there is blurred, so nothing of the image is seen without it.
+        for (fps, speed) in [(30, 1.0), (60, 1.0), (60, 2.0), (24, 2.0)] {
+            let frame = (1e6 * speed / f64::from(fps)) as Micros;
+            for short in [1, 16_667, 33_333, 33_334, frame + 33_000] {
+                let mut p =
+                    blurred(&[Range(77 * S, 80 * S - short), Range(77 * S + short, 80 * S)]);
+                p.speed = speed;
+                p.tracks.screen = Some(crate::Track {
+                    fps: Some(fps),
+                    ..crate::Track::default()
+                });
+                drag(&mut p, true, 85 * S);
+                assert_eq!(times(&p.blurs)[0], Range(77 * S, 85 * S), "{fps} {short}");
+                drag(&mut p, false, 70 * S);
+                assert_eq!(times(&p.blurs)[1], Range(70 * S, 85 * S), "{fps} {short}");
+            }
+        }
     }
 
     #[test]
