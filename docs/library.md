@@ -23,7 +23,7 @@ icon (`update_dock`).
 **One window at a time.** Opening it puts the recorder panel away (`put_panel_away`, which also
 lets go of the camera and mic), and closing it brings that back. Opening an editor puts both
 away; once the last editor closes, the Recordings window comes back if it was showing when one
-opened, unless something is being recorded. `app/put_away.rs` keeps what comes back. The panel
+opened, unless the recorder panel is open or something is being recorded. `app/put_away.rs` keeps what comes back. The panel
 stays when it's there to record more onto a recording or a start is waiting for its devices.
 Opening the panel hides the Recordings window for good.
 

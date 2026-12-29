@@ -570,6 +570,7 @@ impl App {
         }
         self.put_away.borrow_mut().panel_opened();
         self.hide_library();
+        self.update_dock();
         let existing = self.panel.borrow().as_ref().map(|p| p.ui.clone_strong());
         if let Some(ui) = existing {
             // Devices are released after each recording and when the panel
@@ -635,6 +636,11 @@ impl App {
         let _ = ui.show();
         platform::activate();
         self.update_screen_highlight();
+    }
+
+    fn panel_visible(&self) -> bool {
+        let panel = self.panel.borrow();
+        panel.as_ref().is_some_and(|p| p.ui.window().is_visible())
     }
 
     /// Puts the recorder panel away for another window, letting go of the
@@ -1862,6 +1868,7 @@ impl App {
             match self.editor_for(&more) {
                 Some(editor) => {
                     editor.take_added(self.more_place.get());
+                    self.make_room_for_editor();
                     platform::activate();
                 }
                 None if result.is_ok() && after != agent::AfterStop::Nothing => {
@@ -1977,6 +1984,7 @@ impl App {
     fn show_hidden_editor(&self, dir: &std::path::Path) {
         if let Some(editor) = self.editor_for(dir) {
             editor.show();
+            self.make_room_for_editor();
             platform::activate();
         }
     }
@@ -2028,13 +2036,15 @@ impl App {
 
     pub fn editor_closed(&self, dir: &std::path::Path, jobs: Jobs) {
         self.editors.borrow_mut().retain(|e| e.dir() != dir);
-        // Back to the Recordings window it was opened from, but not over
-        // something being recorded.
-        if self.editors.borrow().is_empty()
-            && matches!(*self.session.borrow(), Session::Idle)
-            && self.put_away.borrow_mut().editors_closed()
-        {
-            self.open_library();
+        // Back to the Recordings window it was opened from, unless the user
+        // has gone on to record something.
+        if self.editors.borrow().is_empty() {
+            let recording = !matches!(*self.session.borrow(), Session::Idle)
+                || self.pending_start.borrow().is_some()
+                || self.panel_visible();
+            if self.put_away.borrow_mut().editors_closed(recording) {
+                self.open_library();
+            }
         }
         self.update_dock();
         self.refresh_tray();

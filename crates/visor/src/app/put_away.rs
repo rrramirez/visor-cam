@@ -29,9 +29,10 @@ impl PutAway {
         self.library |= library_showing;
     }
 
-    /// The last editor closed: whether the Recordings window comes back.
-    pub fn editors_closed(&mut self) -> bool {
-        std::mem::take(&mut self.library)
+    /// The last editor closed: whether the Recordings window comes back. It
+    /// doesn't, then or later, if the user is `recording` or about to.
+    pub fn editors_closed(&mut self, recording: bool) -> bool {
+        std::mem::take(&mut self.library) && !recording
     }
 
     /// The recorder panel opens by itself.
@@ -63,7 +64,7 @@ mod tests {
         p.editor_opened(true);
         // Another one, opened from the menu bar meanwhile.
         p.editor_opened(false);
-        assert!(p.editors_closed());
+        assert!(p.editors_closed(false));
         p.library_opened(false);
         assert!(!p.library_closed());
     }
@@ -72,12 +73,23 @@ mod tests {
     fn a_recording_opened_any_other_way_goes_back_to_nothing() {
         let mut p = PutAway::default();
         p.editor_opened(false);
-        assert!(!p.editors_closed());
+        assert!(!p.editors_closed(false));
         // Recordings opened beside the editor, and closed again: it isn't
         // put away any more.
         p.editor_opened(true);
         p.library_opened(false);
         assert!(!p.library_closed());
-        assert!(!p.editors_closed());
+        assert!(!p.editors_closed(false));
+    }
+
+    #[test]
+    fn recordings_stays_away_once_the_user_goes_on_to_record() {
+        let mut p = PutAway::default();
+        p.editor_opened(true);
+        p.panel_opened();
+        assert!(!p.editors_closed(true));
+        // Nor after an editor opened later, from elsewhere.
+        p.editor_opened(false);
+        assert!(!p.editors_closed(false));
     }
 }
