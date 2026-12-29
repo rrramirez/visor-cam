@@ -708,7 +708,8 @@ impl EditorWindow {
                 return;
             };
             if let Some((edit, at, shown)) = e.clip_edge_moved(index, end, t) {
-                e.show_image_drag(index, end, &edit, at);
+                let stopped = if end { t > at } else { t < at };
+                e.show_image_drag(index, &edit, stopped);
                 e.control().preview(shown);
             }
         });
@@ -1403,10 +1404,10 @@ impl EditorWindow {
         Some((edit, t, shown))
     }
 
-    /// Says how long an image will show with its edge (`end`, or its start)
-    /// dragged to source time `at` (`edit`): its picture doesn't change, so
-    /// nothing else would.
-    fn show_image_drag(&self, index: usize, end: bool, edit: &EditList, at: Micros) {
+    /// Says how long an image will show with its edge dragged (`edit`): its
+    /// picture doesn't change, so nothing else would. `stopped`: the edge
+    /// can't go as far as it's dragged.
+    fn show_image_drag(&self, index: usize, edit: &EditList, stopped: bool) {
         let p = self.project.borrow();
         let clip = p.edit.ranges().get(index);
         if clip.and_then(|c| p.still_at(c.0)).is_none() {
@@ -1417,11 +1418,8 @@ impl EditorWindow {
             Some(c) if !gone => util::clock_tenths((c.len() as f64 / p.speed()).round() as Micros),
             _ => "Deleted".to_string(),
         };
-        let furthest = p
-            .edge_bounds(index, end)
-            .map(|b| if end { b.1 } else { b.0 });
         self.ui.set_drag_label(label.into());
-        self.ui.set_drag_furthest(furthest == Some(at));
+        self.ui.set_drag_furthest(stopped);
     }
 
     /// Moves one edge of a clip to `t` and shows the frame by it (see
@@ -1709,8 +1707,8 @@ impl EditorWindow {
         self.control().seek(start);
     }
 
-    /// Adds Visor recordings (folders), video files and images, to play just before
-    /// source time `place` does (wherever that moment is once they're in),
+    /// Adds Visor recordings (folders), video files and images, to play
+    /// just before source time `place` does (wherever that moment is once they're in),
     /// or last: they're copied in the background, then added as one step
     /// to undo. `reply`
     /// hears where each landed in source time, or why none was added.

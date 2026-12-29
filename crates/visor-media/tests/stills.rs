@@ -276,14 +276,19 @@ fn a_recording_brings_its_images_as_images() {
 
 #[test]
 fn an_image_isnt_dead_time() {
+    let dead = |dir: &Path, project: &Project| {
+        visor_media::dead_time::find(dir, project, 2 * S, &AtomicBool::new(false)).unwrap()
+    };
     let (dir, mut project) = checkerboard_project("stills-dead", 640, 360, 4);
+    // A plain picture: fine checkers shimmer in x264, which isn't still.
+    write_halves(&dir.join("screen.mp4"), 640, 360, 4 * FPS);
+    let recorded = dead(&dir, &project);
+    assert_eq!(recorded.len(), 1, "{recorded:?}");
     let title = dir.join("title.png");
     halves(640, 360).save(&title).unwrap();
     add(&dir, &mut project, &[title], None);
-    let end = project.edit.ranges()[0].1;
-    let found =
-        visor_media::dead_time::find(&dir, &project, 2 * S, &AtomicBool::new(false)).unwrap();
+    let found = dead(&dir, &project);
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].1 <= end, "{found:?}");
+    assert!(found[0].1 <= project.edit.ranges()[0].1, "{found:?}");
     cleanup(&dir);
 }

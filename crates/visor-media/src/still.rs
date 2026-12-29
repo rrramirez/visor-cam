@@ -74,7 +74,7 @@ fn draw(image: &RgbImage, size: (u32, u32)) -> VideoFrame {
     let mut data = vec![0; stride * size.1 as usize];
     for (row, pixels) in scaled.rows().enumerate() {
         let at = (y as usize + row) * stride + x as usize * 4;
-        for (out, p) in data[at..].chunks_exact_mut(4).zip(pixels) {
+        for (out, p) in data[at..].as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
             out[..3].copy_from_slice(&p.0);
         }
     }

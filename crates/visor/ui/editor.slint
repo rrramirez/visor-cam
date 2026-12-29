@@ -1573,9 +1573,8 @@ export component Editor inherits Window {
 
                 // Each clip shows its part of the recording's thumbnails and
                 // waveform, drawn at the recording's length and shifted; an
-                // image shows its picture. Drag
-                // one to move it (the others make room), or click it to
-                // select it.
+                // image shows its picture. Drag one to move it (the others
+                // make room), or click it to select it.
                 for c[i] in root.clips: Rectangle {
                     property <bool> moving: root.moving-clip == i;
                     property <length> content-w: track.width * root.strip-scale;
