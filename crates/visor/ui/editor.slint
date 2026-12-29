@@ -69,6 +69,26 @@ export struct VoiceoverRow {
     sound: float,
 }
 
+// A stretch of the timeline.
+export struct Span {
+    start: float,
+    end: float,
+}
+
+// Where voiceover `voiceover` plays in clip `clip` (which it moves with):
+// its row in the lane, whether it has a voice and a camera, and the parts
+// of it that later voiceovers play over in its place.
+export struct VoiceBar {
+    voiceover: int,
+    clip: int,
+    start: float,
+    end: float,
+    row: int,
+    voice: bool,
+    camera: bool,
+    covered: [Span],
+}
+
 export struct Thumb {
     image: image,
     start: float,
@@ -448,6 +468,43 @@ export component Editor inherits Window {
     in property <string> vo-time;
     in property <[VoiceoverRow]> voiceovers;
     in-out property <bool> voiceovers-open: true;
+    // The lane under the clips: a bar where each voiceover plays, and how
+    // many rows they take.
+    in property <[VoiceBar]> voice-bars;
+    in property <int> voice-rows: 1;
+    // The voiceover highlighted in the lane and in the list, or -1. Picking
+    // something else lets go of it.
+    in-out property <int> picked-voiceover: -1;
+    // Goes up to scroll the picked voiceover's row into view.
+    property <int> reveal-voiceover;
+    // Opening the section takes 160 ms, and it can't scroll past what has
+    // opened so far.
+    reveal-timer := Timer {
+        interval: 200ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.reveal-voiceover += 1;
+        }
+    }
+    // Goes to where bar `voice-bars[i]` starts.
+    callback seek-voice-bar(int);
+    // Highlights a voiceover, letting go of anything else picked, so that
+    // ⌫ or ← → doesn't act on that.
+    function pick-voiceover(i: int) {
+        root.active-edge = -1;
+        if (root.picked-blur >= 0) { root.pick-blur(-1); }
+        root.blur-edge = -1;
+        if (root.sel-start >= 0) {
+            root.sel-start = -1;
+            root.sel-end = -1;
+            root.selection-changed(-1, -1);
+        }
+        root.picked-voiceover = i;
+    }
+    changed has-selection => { if (root.has-selection) { root.picked-voiceover = -1; } }
+    changed picked-blur => { if (root.picked-blur >= 0) { root.picked-voiceover = -1; } }
+    changed active-edge => { if (root.active-edge >= 0) { root.picked-voiceover = -1; } }
     callback open-voiceover();
     callback close-voiceover();
     callback vo-devices-changed();
@@ -581,6 +638,10 @@ export component Editor inherits Window {
             }
             if (event.text == Key.Escape && root.active-edge >= 0) {
                 root.active-edge = -1;
+                return accept;
+            }
+            if (event.text == Key.Escape && root.picked-voiceover >= 0) {
+                root.picked-voiceover = -1;
                 return accept;
             }
             if (event.text == Key.Escape) {
@@ -905,18 +966,47 @@ export component Editor inherits Window {
                                     spacing: 2px;
                                     HorizontalLayout {
                                         spacing: 6px;
-                                        Rectangle {
+                                        vo-row := Rectangle {
+                                            property <bool> picked: root.picked-voiceover == i;
+                                            // How far down the visible part of the sidebar it is.
+                                            property <length> down: self.absolute-position.y - sidebar-scroll.absolute-position.y;
+                                            property <int> reveal: root.reveal-voiceover;
+                                            changed reveal => {
+                                                if (!self.picked) { return; }
+                                                if (self.down < 0px) {
+                                                    sidebar-scroll.content-y += 14px - self.down;
+                                                } else if (self.down + self.height > sidebar-scroll.visible-height) {
+                                                    sidebar-scroll.content-y -= self.down + self.height + 14px - sidebar-scroll.visible-height;
+                                                }
+                                            }
+                                            height: 38px;
                                             border-radius: Theme.radius-small;
-                                            background: vo-touch.has-hover ? Theme.surface-2 : transparent;
+                                            background: self.picked ? Theme.surface-3
+                                                : vo-touch.has-hover ? Theme.surface-2 : transparent;
+                                            border-width: self.picked ? 1px : 0;
+                                            border-color: Theme.voice;
                                             Text {
-                                                x: 4px;
-                                                text: v.label;
+                                                x: 6px;
+                                                y: 4px;
+                                                text: "Voiceover " + (i + 1);
                                                 color: Theme.text;
-                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                x: 6px;
+                                                y: 21px;
+                                                width: parent.width - 12px;
+                                                text: v.label;
+                                                color: Theme.muted;
+                                                font-size: Theme.font-small;
+                                                overflow: elide;
                                             }
                                             vo-touch := TouchArea {
                                                 mouse-cursor: pointer;
-                                                clicked => { if (v.pos >= 0) { root.seek(v.pos); } keys.focus(); }
+                                                clicked => {
+                                                    if (v.pos >= 0) { root.seek(v.pos); }
+                                                    root.pick-voiceover(i);
+                                                    keys.focus();
+                                                }
                                             }
                                         }
                                         IconButton {
@@ -977,7 +1067,11 @@ export component Editor inherits Window {
                                         }
                                         time-touch := TouchArea {
                                             mouse-cursor: pointer;
-                                            clicked => { if (m.pos >= 0) { root.seek(m.pos); } keys.focus(); }
+                                            clicked => {
+                                                root.picked-voiceover = -1;
+                                                if (m.pos >= 0) { root.seek(m.pos); }
+                                                keys.focus();
+                                            }
                                         }
                                     }
                                     LineEdit {
@@ -1289,9 +1383,11 @@ export component Editor inherits Window {
             }
         }
 
-        // Timeline: a ruler to select on, and the clips below it.
+        // Timeline: a ruler to select on, the clips below it, and under them,
+        // when there are voiceovers, a lane with a bar where each plays.
         timeline := Rectangle {
-            height: 150px;
+            // Taller by the lane, so the clips keep their height.
+            height: 150px + track.lane;
             background: Theme.bg;
             property <length> track-x: 14px;
             property <length> track-w: self.width - 28px;
@@ -1305,6 +1401,9 @@ export component Editor inherits Window {
                 clip: true;
                 background: Theme.surface;
                 property <length> ruler: 18px;
+                property <length> voice-row: 18px;
+                property <length> lane: root.voiceovers.length > 0 ? root.voice-rows * self.voice-row : 0px;
+                property <length> clips: self.height - self.ruler - self.lane;
 
                 // Drag along the ruler to select; click it to go there.
                 Rectangle {
@@ -1342,6 +1441,7 @@ export component Editor inherits Window {
                         if (event.kind == PointerEventKind.down) {
                             self.dragging = false;
                             self.anchor = max(0, min(1, self.mouse-x / track.width));
+                            root.picked-voiceover = -1;
                             root.active-edge = -1;
                             root.blur-edge = -1;
                         }
@@ -1371,7 +1471,7 @@ export component Editor inherits Window {
                     x: root.landing * track.width;
                     y: track.ruler;
                     width: root.moving-len * track.width;
-                    height: track.height - track.ruler;
+                    height: track.clips;
                     background: Theme.accent.transparentize(80%);
                     border-width: 2px;
                     border-color: Theme.accent;
@@ -1391,7 +1491,7 @@ export component Editor inherits Window {
                     y: track.ruler;
                     z: self.moving ? 1 : 0;
                     width: max(0px, (c.end - c.start) * track.width - self.gap);
-                    height: track.height - track.ruler;
+                    height: track.clips;
                     clip: true;
                     background: Theme.surface;
                     border-width: self.moving ? 2px : 0;
@@ -1438,6 +1538,7 @@ export component Editor inherits Window {
                         pointer-event(event) => {
                             if (event.kind == PointerEventKind.down) {
                                 self.dragged = false;
+                                root.picked-voiceover = -1;
                                 root.active-edge = -1;
                                 root.blur-edge = -1;
                             }
@@ -1479,7 +1580,7 @@ export component Editor inherits Window {
                     y: track.ruler;
                     z: self.open ? 2 : (root.moving-clip == g.clip ? 1 : 0);
                     width: (g.end - g.start) * track.width;
-                    height: track.height - track.ruler;
+                    height: track.clips;
                     Rectangle {
                         clip: true;
                         background: Theme.bg;
@@ -1501,6 +1602,7 @@ export component Editor inherits Window {
                     gone-touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
+                            root.picked-voiceover = -1;
                             root.seek(max(0, min(1, (gone.x + self.mouse-x) / track.width)));
                             keys.focus();
                         }
@@ -1544,16 +1646,87 @@ export component Editor inherits Window {
                     }
                 }
 
-                // Blurred stretches: bands along the bottom, stacked so
+                // Blurred stretches: bands along the bottom of the clips, stacked so
                 // overlapping ones show.
                 for b in root.blur-bands: Rectangle {
                     property <bool> picked: root.picked-blur == b.blur;
                     visible: root.moving-clip < 0;
                     x: b.start * track.width;
-                    y: track.height - 5px - mod(b.blur, 3) * 7px;
+                    y: track.ruler + track.clips - 5px - mod(b.blur, 3) * 7px;
                     width: max(2px, (b.end - b.start) * track.width);
                     height: 5px;
                     background: self.picked ? Theme.warning : Theme.warning.transparentize(50%);
+                }
+
+                // The voiceovers' lane.
+                if root.voiceovers.length > 0: Rectangle {
+                    y: track.height - track.lane;
+                    height: track.lane;
+                    background: Theme.bg;
+                }
+                // Where each voiceover plays, moving with its clip. Click a
+                // bar to go to its start and find it in the sidebar.
+                for b[k] in root.voice-bars: bar := Rectangle {
+                    property <bool> picked: root.picked-voiceover == b.voiceover;
+                    x: (b.start + root.shift(b.clip)) * track.width;
+                    y: track.height - track.lane + b.row * track.voice-row + 2px;
+                    z: root.moving-clip == b.clip ? 1 : 0;
+                    // A gap before the next one.
+                    width: max(2px, (b.end - b.start) * track.width - 1px);
+                    height: track.voice-row - 2px;
+                    border-radius: min(3px, self.width / 2);
+                    clip: true;
+                    background: Theme.voice.mix(Theme.bg, self.picked ? 0.8 : bar-touch.has-hover ? 0.6 : 0.45);
+                    // Dimmed where a later voiceover plays instead.
+                    for c in b.covered: Rectangle {
+                        x: (c.start - b.start) * track.width;
+                        width: (c.end - c.start) * track.width;
+                        background: Theme.bg.transparentize(30%);
+                    }
+                    property <length> icons-w: (b.voice ? 13px : 0px) + (b.camera ? 13px : 0px);
+                    if b.voice && bar.width >= bar.icons-w + 6px: Glyph {
+                        x: 4px;
+                        y: (parent.height - self.height) / 2;
+                        width: 11px;
+                        height: 11px;
+                        icon: Icons.mic;
+                        stroke-width: 1.1px;
+                    }
+                    if b.camera && bar.width >= bar.icons-w + 6px: Glyph {
+                        x: b.voice ? 17px : 4px;
+                        y: (parent.height - self.height) / 2;
+                        width: 11px;
+                        height: 11px;
+                        icon: Icons.camera;
+                        stroke-width: 1.1px;
+                    }
+                    Text {
+                        x: bar.icons-w + 6px;
+                        text: "Voiceover " + (b.voiceover + 1);
+                        color: Theme.text;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                        visible: bar.width >= self.x + self.preferred-width + 4px;
+                    }
+                    if self.picked: Rectangle {
+                        border-radius: bar.border-radius;
+                        border-width: 1px;
+                        border-color: Theme.text;
+                    }
+                    bar-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.seek-voice-bar(k);
+                            root.pick-voiceover(b.voiceover);
+                            if (root.voiceovers-open) {
+                                root.reveal-voiceover += 1;
+                            } else {
+                                root.voiceovers-open = true;
+                                reveal-timer.running = true;
+                            }
+                            keys.focus();
+                        }
+                    }
                 }
 
                 if root.has-selection: Rectangle {
@@ -1604,7 +1777,7 @@ export component Editor inherits Window {
                 for c[i] in root.clips: CutEdge {
                     visible: root.moving-clip < 0;
                     y: track.ruler;
-                    height: track.height - track.ruler;
+                    height: track.clips;
                     pos: root.drag-clip == i && !root.drag-end ? max(0, root.drag-pos) : c.start;
                     track-width: track.width;
                     inside: true;
@@ -1618,7 +1791,7 @@ export component Editor inherits Window {
                 for c[i] in root.clips: CutEdge {
                     visible: root.moving-clip < 0;
                     y: track.ruler;
-                    height: track.height - track.ruler;
+                    height: track.clips;
                     end: true;
                     pos: root.drag-clip == i && root.drag-end ? min(1, root.drag-pos) : c.end;
                     track-width: track.width;
@@ -1636,6 +1809,8 @@ export component Editor inherits Window {
                 // one and nudge it a frame at a time with ← →.
                 for b[i] in root.blurs: CutEdge {
                     visible: root.picked-blur == i && b.start >= 0;
+                    y: 0;
+                    height: track.height - track.lane;
                     pos: root.drag-blur-edge == 0 ? root.drag-blur-pos : b.start;
                     track-width: track.width;
                     inside: true;
@@ -1651,6 +1826,8 @@ export component Editor inherits Window {
                 }
                 for b[i] in root.blurs: CutEdge {
                     visible: root.picked-blur == i && b.end >= 0;
+                    y: 0;
+                    height: track.height - track.lane;
                     end: true;
                     pos: root.drag-blur-edge == 1 ? root.drag-blur-pos : b.end;
                     track-width: track.width;
@@ -1680,7 +1857,11 @@ export component Editor inherits Window {
                     background: Theme.accent;
                     flag := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { if (m.pos >= 0) { root.seek(m.pos); } keys.focus(); }
+                        clicked => {
+                            root.picked-voiceover = -1;
+                            if (m.pos >= 0) { root.seek(m.pos); }
+                            keys.focus();
+                        }
                     }
                     if flag.has-hover: Rectangle {
                         property <length> w: note.preferred-width + 12px;
