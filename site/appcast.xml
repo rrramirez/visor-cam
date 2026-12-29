@@ -7,6 +7,18 @@
         <description>Visor updates</description>
         <language>en</language>
         <item>
+            <title>0.10.0-rc.2</title>
+            <pubDate>Tue, 29 Dec 2026 16:23:05 -0600</pubDate>
+            <link>https://visor-cam.pages.dev/</link>
+            <sparkle:channel>rc</sparkle:channel>
+            <sparkle:version>0.10.0rc2</sparkle:version>
+            <sparkle:releaseNotesLink>https://github.com/rrramirez/visor-cam/releases/tag/v0.10.0-rc.2</sparkle:releaseNotesLink>
+            <sparkle:shortVersionString>0.10.0-rc.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/rrramirez/visor-cam/releases/download/v0.10.0-rc.2/Visor-0.10.0-rc.2.dmg" length="23058955" type="application/octet-stream" sparkle:edSignature="I3a5PtLbS1nH0LCSQHPz1yOvUBDBI7OK6Bdsyb6oJIhaAmCoGIwFKsfrbj1FqPgskDQCpf9YAz92FIIdxg7zCA=="/>
+        </item>
+        <item>
             <title>0.10.0-rc.1</title>
             <pubDate>Mon, 28 Dec 2026 10:08:15 -0600</pubDate>
             <link>https://visor-cam.pages.dev/</link>
