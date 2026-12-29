@@ -166,7 +166,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "restore_recording",
-            "description": "Brings back everything removed or trimmed from a recording, and plays it in the order recorded again, as one clip, except that added images stay clips of their own, showing for as long as they do now (3 seconds if they were deleted).",
+            "description": "Brings back everything removed or trimmed from a recording, and plays it in the order recorded again, as one clip at normal speed, except that added images stay clips of their own, with as much of them as now (3 seconds if they were deleted), also at normal speed. The whole recording's speed stays.",
             "inputSchema": {"type": "object", "properties": {"folder": folder_schema()}},
         },
         {

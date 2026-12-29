@@ -4,7 +4,7 @@
 //! anyone: it isn't something removed, nor part of how long the recording
 //! is.
 
-use crate::edit::{EditList, Range, Removed};
+use crate::edit::{EditList, Range, Removed, Speed};
 use crate::project::{Blur, MAX_SPEED, Part, Project, TrackKind};
 use crate::{Layout, Micros};
 
@@ -182,9 +182,9 @@ impl Project {
         self.edit.with_clip_edge_moved_within(bounds, index, end, t)
     }
 
-    /// The edit with everything removed back, in the order it was recorded.
-    /// Images show as long as they do now, or if deleted, as they did at
-    /// first.
+    /// The edit with everything removed back, in the order it was recorded,
+    /// at normal speed. Images keep how much of them shows now, or if
+    /// deleted, showed at first.
     pub fn restored(&self) -> EditList {
         let mut edit = EditList::default();
         let mut at = 0;
@@ -245,7 +245,9 @@ impl Project {
 
     /// Whether [`restored`](Self::restored) would change anything.
     pub fn is_cut(&self) -> bool {
-        self.edit.ranges() != self.restored().ranges()
+        let edit = &self.edit;
+        (0..edit.ranges().len()).any(|i| edit.clip_speed(i) != Speed::NORMAL)
+            || edit.ranges() != self.restored().ranges()
     }
 
     /// How long what was recorded is, without the images: the editor's
@@ -308,7 +310,7 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Addition, Speed, Take, Tracks};
+    use crate::{Addition, Take, Tracks};
 
     const S: Micros = 1_000_000;
 
@@ -685,5 +687,18 @@ mod tests {
             times(&p.carried_blurs(&after)),
             [Range(SHOWN.0, SHOWN.1 + 2 * S)]
         );
+    }
+
+    #[test]
+    fn a_recording_with_only_a_clips_speed_changed_can_be_restored() {
+        for clip in [0, 1] {
+            let mut p = demo(None);
+            assert!(!p.is_cut());
+            p.edit.set_clip_speed(clip, Speed::nearest(2.0));
+            assert!(p.is_cut(), "clip {clip}");
+            p.edit = p.restored();
+            assert_eq!(p.edit.clip_speed(clip), Speed::NORMAL);
+            assert!(!p.is_cut());
+        }
     }
 }

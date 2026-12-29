@@ -35,8 +35,8 @@ the end is refused, before anything is recorded or copied.
 **Images.** `add_video` takes them too. An image's clip has recorded times like any other,
 with room around it for its edges to be dragged; `added` gives the part that shows.
 `recorded_seconds` is always where recorded time ends (`duration_us`), that room included, as
-agents pass it back as a time (to trim, remove or blur up to the end). How long the recording
-plays is `kept_seconds`, and `video_seconds` at its speed. Its unused footage isn't in `removed`. Agents can shorten an image by removing part of it, but
+agents pass it back as a time (to trim, remove or blur up to the end). How much of the
+recording is kept is `kept_seconds`, and how long the video plays `video_seconds`. Its unused footage isn't in `removed`. Agents can shorten an image by removing part of it, but
 not make it longer.
 
 **Reading.** `get_recording` (`recording_json`) gives the whole state: clips in play order,
