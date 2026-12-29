@@ -3,7 +3,8 @@
 // Content-Security-Policy that Cloudflare applies from site/_headers, at desktop and phone
 // width. Fails on: CSP violations or console errors, missing assets, horizontal overflow, a
 // ragged feature grid, broken in-page links, images without alt text, and a nav link whose
-// section heading ends up under the sticky nav. Saves screenshots for a look by eye.
+// section heading ends up under the sticky nav, and a chapter of the opening story whose text
+// never shows. Saves screenshots for a look by eye.
 //
 //   node .claude/skills/site/check.mjs [site-dir] [out-dir]
 //
@@ -41,6 +42,7 @@ if (!csp) {
 const TYPES = {
   '.html': 'text/html', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp',
   '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.xml': 'application/xml', '.ico': 'image/x-icon',
+  '.js': 'text/javascript', '.woff2': 'font/woff2',
 };
 const VIEWPORTS = [
   { name: 'desktop', viewport: { width: 1280, height: 900 }, isMobile: false },
@@ -48,7 +50,7 @@ const VIEWPORTS = [
   { name: 'phone', viewport: { width: 390, height: 844 }, isMobile: true },
 ];
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=metal'] });
 let failed = false;
 
 for (const { name, viewport, isMobile } of VIEWPORTS) {
@@ -97,6 +99,33 @@ for (const { name, viewport, isMobile } of VIEWPORTS) {
     };
   });
 
+  // The opening story: page.js moves it as #track scrolls. Go to each chapter with its button and
+  // check that its text, and only that, is showing.
+  const story = [];
+  const chapters = await page.locator('#line button').count();
+  if (!chapters) problems.push('the story has no chapters (did page.js run?)');
+  for (let i = 0; i < chapters; i++) {
+    await page.evaluate((n) => {
+      window.boot = 9; // past the intro
+      const at = document.querySelectorAll('#line button')[n];
+      const to = window.scrollTo;
+      window.scrollTo = (o) => to.call(window, { ...o, behavior: 'instant' });
+      at.click();
+      window.scrollTo = to;
+    }, i);
+    const shown = await page.waitForFunction(
+      (n) => {
+        const caps = [...document.querySelectorAll('.cap')].map((c) => +getComputedStyle(c).opacity);
+        return caps[n] > 0.9 && caps.every((o, j) => j === n || o < 0.1);
+      },
+      i,
+      { timeout: 5000 },
+    ).then(() => true, () => false);
+    story.push(shown);
+    if (!shown) problems.push(`story: chapter ${i + 1}'s text doesn't show`);
+    await page.screenshot({ path: join(OUT, `${name}-story-${i + 1}.png`) });
+  }
+
   // Every in-page nav link must land with its section's heading below the sticky nav.
   // On phones the nav hides these links, so jump by hash the same way the link would.
   const jumps = [];
@@ -122,7 +151,13 @@ for (const { name, viewport, isMobile } of VIEWPORTS) {
     }
   }
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ path: join(OUT, `${name}-full.png`), fullPage: true });
+  // The rest of the page, without the story: together they're too tall for one picture.
+  await page.evaluate(() => {
+    document.querySelector('#track').style.display = 'none';
+    for (const i of document.images) i.loading = 'eager';
+  });
+  await page.waitForFunction(() => [...document.images].every((i) => i.complete));
+  await page.screenshot({ path: join(OUT, `${name}-rest.png`), fullPage: true });
 
   const issues = [
     ...problems,
@@ -135,7 +170,7 @@ for (const { name, viewport, isMobile } of VIEWPORTS) {
   failed ||= issues.length > 0;
   console.log(
     `${issues.length ? 'FAIL' : 'PASS'} ${name} ${viewport.width}px — ${layout.cards} cards in ${layout.columns} columns, ` +
-      `nav links ${jumps.map((j) => `${j.href}${j.clear ? '✓' : '✗'}`).join(' ') || 'none'}`,
+      `${story.filter(Boolean).length}/${chapters} chapters, nav links ${jumps.map((j) => `${j.href}${j.clear ? '✓' : '✗'}`).join(' ') || 'none'}`,
   );
   for (const i of issues) console.log(`  - ${i}`);
   await ctx.close();
