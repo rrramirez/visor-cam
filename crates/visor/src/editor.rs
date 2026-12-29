@@ -22,6 +22,9 @@ use crate::{BlurBand, BlurRow, Clip, Editor, Gone, MarkerMark, Thumb, Tick};
 
 const THUMBNAILS: usize = 24;
 const WAVE_BUCKETS: usize = 600;
+/// How much longer an image gets every 50 ms with its edge held past the
+/// timeline's end.
+const IMAGE_STEP: Micros = 250_000;
 /// Ticks with nothing to update before the UI timer stops.
 const IDLE_TICKS: u32 = 2;
 
@@ -689,8 +692,8 @@ impl EditorWindow {
             }
         });
         on!(on_restore, |e| {
-            let d = e.duration();
-            e.apply(|edit| *edit = EditList::full(d));
+            let whole = e.project.borrow().restored();
+            e.apply(|edit| *edit = whole);
         });
         on!(on_undo, |e| e.undo_redo(true));
         on!(on_redo, |e| e.undo_redo(false));
@@ -704,17 +707,18 @@ impl EditorWindow {
             let Some(t) = e.clip_edge_time(index, end, f) else {
                 return;
             };
-            if let Some((_, _, shown)) = e.clip_edge_moved(index, end, t) {
+            if let Some((edit, at, shown)) = e.clip_edge_moved(index, end, t) {
+                e.show_image_drag(index, end, &edit, at);
                 e.control().preview(shown);
             }
         });
         on!(on_cut_at_playhead, |e| e.cut_at_playhead());
         on!(on_bring_back, |e, index| {
-            let d = e.duration();
-            if let Ok(i) = usize::try_from(index) {
-                e.apply(|edit| {
-                    bring_back_shown(edit, d, i);
-                });
+            let edit = usize::try_from(index)
+                .ok()
+                .and_then(|i| bring_back_shown(&e.project.borrow(), i));
+            if let Some(edit) = edit {
+                e.apply(|e| *e = edit);
             }
         });
         on!(on_move_clip, |e, from, to| {
@@ -728,7 +732,7 @@ impl EditorWindow {
                 .ok()
                 .and_then(|i| e.layout().clip_span(i));
             if let Some((a, b)) = span {
-                let d = e.duration().max(1) as f64;
+                let d = e.layout().duration().max(1) as f64;
                 e.ui.set_sel_start((a as f64 / d) as f32);
                 e.ui.set_sel_end((b as f64 / d) as f32);
                 e.ui.set_kept_label(e.kept_label().into());
@@ -1209,7 +1213,7 @@ impl EditorWindow {
     /// removed next to the clip it would come back at.
     fn layout(&self) -> Layout {
         let p = self.project.borrow();
-        Layout::new(&p.edit, p.duration_us)
+        Layout::of(&p)
     }
 
     /// Where on the timeline (0..1) source time `t` is.
@@ -1224,7 +1228,7 @@ impl EditorWindow {
 
     /// Timeline position `f` (0..1) in timeline time.
     fn display_at(&self, f: f32) -> Micros {
-        (f64::from(f.clamp(0.0, 1.0)) * self.duration() as f64) as Micros
+        (f64::from(f.clamp(0.0, 1.0)) * self.layout().duration() as f64) as Micros
     }
 
     /// The source time that plays at timeline position `f` (0..1), or
@@ -1338,7 +1342,7 @@ impl EditorWindow {
     }
 
     /// The edit with one edge of a clip moved to `t` (see
-    /// `EditList::with_clip_edge_moved`), where the edge then is, and the
+    /// `Project::with_clip_edge_moved`), where the edge then is, and the
     /// frame to show for it: the clip's first, or its last.
     fn clip_edge_moved(
         &self,
@@ -1346,22 +1350,24 @@ impl EditorWindow {
         end: bool,
         t: Micros,
     ) -> Option<(EditList, Micros, Micros)> {
-        let d = self.duration();
-        let current = self.project.borrow().edit.clone();
+        let (current, bounds) = {
+            let p = self.project.borrow();
+            (p.edit.clone(), p.edge_bounds(index, end)?)
+        };
         let r = *current.ranges().get(index)?;
         // Less than a frame from another clip's part of the recording (or
-        // either end of it), or from its own other edge, would leave a
+        // how far it can go), or from its own other edge, would leave a
         // flash frame: take it all, or none of it.
         let others = current
             .ranges()
             .iter()
             .enumerate()
             .filter(|&(i, _)| i != index);
-        let mut t = t.min(d);
+        let mut t = t;
         let near = |a: Micros, b: Micros| self.frames_at(a.abs_diff(b) as f64) < 1.0;
         if end {
             let next = others.map(|(_, o)| o.0).filter(|&s| s >= r.1).min();
-            let next = next.unwrap_or(d);
+            let next = next.unwrap_or(bounds.1).min(bounds.1);
             if t < next && near(t, next) {
                 t = next;
             } else if near(t, r.0) {
@@ -1369,14 +1375,14 @@ impl EditorWindow {
             }
         } else {
             let prev = others.map(|(_, o)| o.1).filter(|&e| e <= r.0).max();
-            let prev = prev.unwrap_or(0);
+            let prev = prev.unwrap_or(0).max(bounds.0);
             if t > prev && near(t, prev) {
                 t = prev;
             } else if near(t, r.1) {
                 t = r.1;
             }
         }
-        let edit = current.with_clip_edge_moved(d, index, end, t)?;
+        let edit = self.project.borrow().with_clip_edge_moved(index, end, t)?;
         // Where the edge ended up, and the frame by it, in its clip.
         let shown = match edit.ranges().get(index) {
             Some(c) if edit.ranges().len() == current.ranges().len() => {
@@ -1395,6 +1401,27 @@ impl EditorWindow {
                 .map_or(0, |c| c.0),
         };
         Some((edit, t, shown))
+    }
+
+    /// Says how long an image will show with its edge (`end`, or its start)
+    /// dragged to source time `at` (`edit`): its picture doesn't change, so
+    /// nothing else would.
+    fn show_image_drag(&self, index: usize, end: bool, edit: &EditList, at: Micros) {
+        let p = self.project.borrow();
+        let clip = p.edit.ranges().get(index);
+        if clip.and_then(|c| p.still_at(c.0)).is_none() {
+            return;
+        }
+        let gone = edit.ranges().len() < p.edit.ranges().len();
+        let label = match edit.ranges().get(index) {
+            Some(c) if !gone => util::clock_tenths((c.len() as f64 / p.speed()).round() as Micros),
+            _ => "Deleted".to_string(),
+        };
+        let furthest = p
+            .edge_bounds(index, end)
+            .map(|b| if end { b.1 } else { b.0 });
+        self.ui.set_drag_label(label.into());
+        self.ui.set_drag_furthest(furthest == Some(at));
     }
 
     /// Moves one edge of a clip to `t` and shows the frame by it (see
@@ -1674,7 +1701,7 @@ impl EditorWindow {
             }
         };
         if let Some((a, b)) = self.layout().clip_span(index) {
-            let d = self.duration() as f64;
+            let d = self.layout().duration().max(1) as f64;
             self.ui.set_sel_start((a as f64 / d) as f32);
             self.ui.set_sel_end((b as f64 / d) as f32);
             self.ui.set_kept_label(self.kept_label().into());
@@ -1682,7 +1709,7 @@ impl EditorWindow {
         self.control().seek(start);
     }
 
-    /// Adds Visor recordings (folders) and video files, to play just before
+    /// Adds Visor recordings (folders), video files and images, to play just before
     /// source time `place` does (wherever that moment is once they're in),
     /// or last: they're copied in the background, then added as one step
     /// to undo. `reply`
@@ -1898,8 +1925,11 @@ impl EditorWindow {
                 .pick_folders()
         } else {
             dialog
-                .set_title("Choose video files")
-                .add_filter("Videos", &visor_media::import::picker_extensions())
+                .set_title("Choose videos or images")
+                .add_filter(
+                    "Videos and images",
+                    &visor_media::import::addable_extensions(),
+                )
                 .pick_files()
         };
         if let Some(paths) = picked {
@@ -1934,11 +1964,19 @@ impl EditorWindow {
         self.show_voiceovers();
         self.show_voice_bars();
         let project = self.project.borrow();
-        let d = project.duration_us.max(1) as f64;
         let edit = &project.edit;
         // The timeline shows the whole recording, clip after clip, each
         // with what was removed next to it.
-        let layout = Layout::new(edit, project.duration_us);
+        let layout = Layout::of(&project);
+        let d = layout.duration().max(1) as f64;
+        let stills = project.stills();
+        let still_index = |t: Micros| {
+            let i = stills.iter().position(|s| (s.0..s.1).contains(&t));
+            i.map_or(-1, |i| i as i32)
+        };
+        self.ui
+            .set_strip_scale((project.footage_len() as f64 / d) as f32);
+        self.ui.set_image_step((IMAGE_STEP as f64 / d) as f32);
         let pos = |t: Micros| (layout.display(t) as f64 / d) as f32;
         let frac = |t: Micros| (t as f64 / d) as f32;
         let clips: Vec<Clip> = (0..edit.ranges().len())
@@ -1950,7 +1988,8 @@ impl EditorWindow {
                     end: frac(b),
                     block_start: frac(ba),
                     block_end: frac(bb),
-                    src_start: frac(edit.ranges()[i].0),
+                    src_start: frac(project.footage_time(edit.ranges()[i].0)),
+                    still: still_index(edit.ranges()[i].0),
                     // As long as it lasts in the video, after speed.
                     label: util::clock_tenths(((b - a) as f64 / project.speed()).round() as Micros)
                         .into(),
@@ -1967,7 +2006,8 @@ impl EditorWindow {
                 Gone {
                     start: frac(s.at),
                     end: frac(s.at + s.range.len()),
-                    src_start: frac(s.range.0),
+                    src_start: frac(project.footage_time(s.range.0)),
+                    still: still_index(s.range.0),
                     clip: s.clip as i32,
                     label: format!("{} deleted", util::clock_tenths(len)).into(),
                 }
@@ -2056,8 +2096,7 @@ impl EditorWindow {
         }
         self.ui.set_can_undo(!self.undo.borrow().is_empty());
         self.ui.set_can_redo(!self.redo.borrow().is_empty());
-        self.ui
-            .set_edited(project.edit != EditList::full(project.duration_us));
+        self.ui.set_edited(project.is_cut());
         let kept = project.edit.duration();
         let speed_label = if (project.speed() - 1.0).abs() < 1e-6 {
             format!("Normal speed, {}", util::clock(kept))
@@ -2091,13 +2130,13 @@ impl EditorWindow {
     fn kept_label(&self) -> String {
         let p = self.project.borrow();
         let kept = p.edit.duration();
-        let mut label = if kept == p.duration_us {
+        let mut label = if kept == p.recorded_len() {
             format!("Full recording, {}", util::clock(kept))
         } else {
             format!(
                 "Keeping {} of {}",
                 util::clock(kept),
-                util::clock(p.duration_us)
+                util::clock(p.recorded_len())
             )
         };
         let clips = p.edit.ranges().len();
@@ -2154,14 +2193,16 @@ impl EditorWindow {
 
     fn load_previews(&self) {
         let project = self.project.borrow();
-        let duration = project.duration_us;
+        // Of what was recorded; images show their own picture.
+        let duration = project.footage_len();
         let screen = project
             .has_track(TrackKind::Screen)
-            .then(|| project.parts(TrackKind::Screen));
+            .then(|| project.footage_parts(TrackKind::Screen));
+        self.load_image_previews(&project);
         let audio: Vec<_> = [TrackKind::Mic, TrackKind::System, TrackKind::Voice]
             .into_iter()
             .filter(|&k| project.has_track(k))
-            .map(|k| project.parts(k))
+            .map(|k| project.footage_parts(k))
             .collect();
         let dir = self.dir.clone();
         // Separate threads: thumbnails come from the screen track alone and
@@ -2183,14 +2224,7 @@ impl EditorWindow {
             std::thread::spawn(move || {
                 match visor_media::preview::thumbnails(&dir, &screen, duration, THUMBNAILS, 64) {
                     Ok(thumbs) => {
-                        let thumbs: Vec<_> = thumbs
-                            .into_iter()
-                            .map(|(_, f)| {
-                                slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-                                    &f.rgba, f.width, f.height,
-                                )
-                            })
-                            .collect();
+                        let thumbs: Vec<_> = thumbs.iter().map(|(_, f)| thumb_pixels(f)).collect();
                         let _ = weak.upgrade_in_event_loop(move |ui| {
                             let n = thumbs.len().max(1) as f32;
                             let model: Vec<Thumb> = thumbs
@@ -2209,6 +2243,29 @@ impl EditorWindow {
                 }
             });
         }
+    }
+
+    /// Loads the pictures that images' clips show on the timeline.
+    fn load_image_previews(&self, project: &Project) {
+        let times: Vec<Micros> = project.stills().iter().map(|s| s.0).collect();
+        if times.is_empty() {
+            return self.ui.set_still_thumbs(ModelRc::default());
+        }
+        let parts = project.parts(TrackKind::Screen);
+        let (dir, weak) = (self.dir.clone(), self.ui.as_weak());
+        std::thread::spawn(move || {
+            match visor_media::preview::thumbnails_at(&dir, &parts, &times, 64) {
+                Ok(thumbs) => {
+                    let pixels: Vec<_> = thumbs.iter().map(|(_, f)| thumb_pixels(f)).collect();
+                    let _ = weak.upgrade_in_event_loop(move |ui| {
+                        let images: Vec<slint::Image> =
+                            pixels.into_iter().map(slint::Image::from_rgba8).collect();
+                        ui.set_still_thumbs(ModelRc::new(VecModel::from(images)));
+                    });
+                }
+                Err(e) => tracing::warn!("images' thumbnails failed: {e:#}"),
+            }
+        });
     }
 
     fn start_export(&self) {
@@ -2479,7 +2536,8 @@ impl EditorWindow {
     /// The timeline's lane of voiceovers.
     fn show_voice_bars(&self) {
         let p = self.project.borrow();
-        let frac = |t: Micros| (t as f64 / p.duration_us.max(1) as f64) as f32;
+        let d = Layout::of(&p).duration().max(1) as f64;
+        let frac = |t: Micros| (t as f64 / d) as f32;
         let bars = voice_bars(&p);
         let rows = bars.iter().map(|b| b.row + 1).max().unwrap_or(1);
         let bars: Vec<crate::VoiceBar> = bars
@@ -2510,13 +2568,13 @@ impl EditorWindow {
     fn show_voiceovers(&self) {
         let rows: Vec<crate::VoiceoverRow> = {
             let p = self.project.borrow();
+            let layout = Layout::of(&p);
             p.voiceovers
                 .iter()
                 .map(|v| crate::VoiceoverRow {
                     label: voiceover_label(&p, v).into(),
                     pos: voiceover_plays(&p, v).map_or(-1.0, |(source, ..)| {
-                        Layout::new(&p.edit, p.duration_us).display(source) as f32
-                            / p.duration_us.max(1) as f32
+                        layout.display(source) as f32 / layout.duration().max(1) as f32
                     }),
                     sound: v.clip_sound as f32,
                 })
@@ -3132,7 +3190,7 @@ const VOICE_ROWS: usize = 3;
 /// for each stretch of a clip it plays over without a break. Each belongs to
 /// one clip, as clips move apart.
 fn voice_bars(project: &Project) -> Vec<VoiceBar> {
-    let layout = Layout::new(&project.edit, project.duration_us);
+    let layout = Layout::of(project);
     let mut bars: Vec<VoiceBar> = Vec::new();
     for (i, v) in project.voiceovers.iter().enumerate() {
         let first = bars.len();
@@ -3299,16 +3357,18 @@ fn blur_label(project: &Project, blur: &Blur) -> String {
     }
 }
 
-/// Brings back the `index`th dimmed part on the timeline, in the order the
-/// timeline shows them (`refresh_edit_ui` lists them that way).
-fn bring_back_shown(edit: &mut EditList, duration: Micros, index: usize) -> bool {
-    let range = Layout::new(edit, duration)
-        .segments()
-        .iter()
-        .filter(|s| !s.kept)
-        .nth(index)
-        .map(|s| s.range);
-    range.is_some_and(|r| edit.bring_back(duration, r))
+/// The edit with the `index`th dimmed part on the timeline back, in the
+/// order the timeline shows them (`refresh_edit_ui` lists them that way).
+fn bring_back_shown(project: &Project, index: usize) -> Option<EditList> {
+    let layout = Layout::of(project);
+    let gone = layout.segments().iter().filter(|s| !s.kept).nth(index)?;
+    project.bring_back(gone.range)
+}
+
+fn thumb_pixels(
+    f: &visor_media::player::PreviewFrame,
+) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
+    slint::SharedPixelBuffer::clone_from_slice(&f.rgba, f.width, f.height)
 }
 
 /// Times to mark on the ruler of a video `duration` long: every second, or
@@ -3610,20 +3670,91 @@ mod tests {
 
     #[test]
     fn bring_back_restores_the_dimmed_part_shown_there() {
-        let mut edit = EditList::full(100);
-        edit.cut(0, 10);
-        edit.split(50);
-        edit.cut(60, 70);
-        edit.cut(90, 100);
-        edit.move_clip(0, 3);
+        let mut p = Project::new("Demo", "", 100);
+        p.edit.cut(0, 10);
+        p.edit.split(50);
+        p.edit.cut(60, 70);
+        p.edit.cut(90, 100);
+        p.edit.move_clip(0, 3);
         // On the timeline: [50, 60) dimmed [60, 70), [70, 90) dimmed
         // [90, 100), dimmed [0, 10) [10, 50).
-        assert!(bring_back_shown(&mut edit, 100, 0));
-        assert_eq!(edit.ranges(), [Range(50, 70), Range(70, 90), Range(10, 50)]);
-        assert!(bring_back_shown(&mut edit, 100, 1));
+        p.edit = bring_back_shown(&p, 0).unwrap();
+        assert_eq!(
+            p.edit.ranges(),
+            [Range(50, 70), Range(70, 90), Range(10, 50)]
+        );
+        p.edit = bring_back_shown(&p, 1).unwrap();
         // Now dimmed: [90, 100), then [0, 10).
-        assert_eq!(edit.ranges(), [Range(50, 70), Range(70, 90), Range(0, 50)]);
-        assert!(!bring_back_shown(&mut edit, 100, 1));
+        assert_eq!(
+            p.edit.ranges(),
+            [Range(50, 70), Range(70, 90), Range(0, 50)]
+        );
+        assert_eq!(bring_back_shown(&p, 1), None);
+    }
+
+    /// 20 s recorded with an image added at 5 s, over source 20–137 s and
+    /// showing 77–80 s.
+    fn with_image() -> Project {
+        use visor_core::still::{STILL_LEN, still_edit};
+        const S: Micros = 1_000_000;
+        let mut p = Project::new("Demo", "", 20 * S);
+        let addition = Addition {
+            duration_us: STILL_LEN,
+            pieces: vec![visor_core::Take {
+                start_us: 0,
+                duration_us: STILL_LEN,
+                tracks: Default::default(),
+                added: true,
+                still: true,
+            }],
+            edit: still_edit(),
+            markers: Vec::new(),
+            blurs: Vec::new(),
+            voiceovers: Vec::new(),
+            size: None,
+        };
+        p.add_at(addition, Some(5 * S));
+        p
+    }
+
+    #[test]
+    fn an_images_edges_drag_past_the_clips_around_it() {
+        const S: i64 = 1_000_000;
+        let p = with_image();
+        let l = Layout::of(&p);
+        assert_eq!(l.clip_span(1), Some((5_000_000, 8_000_000)));
+        // Out over the clip after it, before it, and off the timeline.
+        assert_eq!(
+            clip_edge_source(&p.edit, &l, 1, true, 12 * S),
+            Some(84_000_000)
+        );
+        assert_eq!(
+            clip_edge_source(&p.edit, &l, 1, true, 50 * S),
+            Some(122_000_000)
+        );
+        assert_eq!(
+            clip_edge_source(&p.edit, &l, 1, false, -10 * S),
+            Some(62_000_000)
+        );
+        // Nothing of it is dimmed, until it's deleted.
+        assert_eq!(bring_back_shown(&p, 0), None);
+        let mut gone = p.clone();
+        gone.edit.cut(70_000_000, 90_000_000);
+        let back = bring_back_shown(&gone, 0).unwrap();
+        assert!(back.ranges().contains(&Range(77_000_000, 80_000_000)));
+        assert_eq!(back.duration(), p.edit.duration());
+    }
+
+    #[test]
+    fn voiceovers_show_over_images() {
+        let mut p = with_image();
+        p.voiceovers = vec![voiceover(
+            &[(4_000_000, 5_000_000), (77_000_000, 79_000_000)],
+            true,
+            false,
+        )];
+        let bars: Vec<_> = voice_bars(&p).iter().map(|b| (b.start, b.end)).collect();
+        assert_eq!(bars, [(4_000_000, 5_000_000), (5_000_000, 7_000_000)]);
     }
 
     #[test]

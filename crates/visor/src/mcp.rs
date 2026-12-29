@@ -208,14 +208,14 @@ fn tool_list() -> Value {
         },
         {
             "name": "add_video",
-            "description": "Adds video files (MP4, MOV, M4V, MKV or WebM) or other Visor recordings (their folders) to a stopped recording, at its end or before one of its clips (before_seconds), in the order given, as clips the user can move. A Visor recording comes as it was edited, with its markers, blurs and voiceovers. The files are copied into the recording. If it's open in Visor's editor the change shows there and the user can undo it. Returns where each landed, in recorded seconds, and the clips kept.",
+            "description": "Adds video files (MP4, MOV, M4V, MKV or WebM), images (PNG, JPEG or WebP: a title card, a logo) or other Visor recordings (their folders) to a stopped recording, at its end or before one of its clips (before_seconds), in the order given, as clips the user can move. A Visor recording comes as it was edited, with its markers, blurs and voiceovers. An image is a silent clip that shows for 3 seconds, fitted in the frame; the user can make it last up to 60 by dragging its edges, so its recorded times leave room around it and can be past recorded_seconds. The files are copied into the recording. If it's open in Visor's editor the change shows there and the user can undo it. Returns where each landed, in recorded seconds, and the clips kept.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "paths": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Absolute paths (or starting with ~/) of the video files or recording folders to add.",
+                        "description": "Absolute paths (or starting with ~/) of the video files, images or recording folders to add.",
                     },
                     "before_seconds": {
                         "type": "number",
