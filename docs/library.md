@@ -20,6 +20,13 @@ few hundred folders is fast.
 `App::open_library`. There's one window (`App::library`); while it shows, Visor has a Dock
 icon (`update_dock`).
 
+**One window at a time.** Opening it puts the recorder panel away (`put_panel_away`, which also
+lets go of the camera and mic), and closing it brings that back. Opening an editor puts both
+away; once the last editor closes, the Recordings window comes back if it was showing when one
+opened, unless something is being recorded. `app/put_away.rs` keeps what comes back. The panel
+stays when it's there to record more onto a recording or a start is waiting for its devices.
+Opening the panel hides the Recordings window for good.
+
 **Staying current.** `App::library_changed` lists again when the window shows. It runs from
 `refresh_tray`, which every change to recordings already calls (a recording saved, a folder
 renamed, an editor closed, Preferences' save folder), when an editor opens, and when the

@@ -1943,8 +1943,8 @@ export component Editor inherits Window {
             // The tools to choose from.
             Rectangle {
                 width: 64px;
-                background: Theme.surface;
-                Rectangle { x: 0; width: 1px; background: Theme.border; }
+                background: Theme.toolbar;
+                Rectangle { x: 0; width: 1px; background: Theme.toolbar-border; }
                 // Placed by hand, so that its height doesn't limit the window's.
                 Flickable {
                     x: 0;
@@ -1959,8 +1959,8 @@ export component Editor inherits Window {
                             visible: root.has-tool(i);
                             height: self.visible ? 48px : 0px;
                             border-radius: Theme.radius-small;
-                            background: root.shown-tool == i ? Theme.surface-3
-                                : tool-touch.has-hover ? Theme.surface-2 : transparent;
+                            background: root.shown-tool == i ? Theme.toolbar-chosen
+                                : tool-touch.has-hover ? Theme.toolbar-border : transparent;
                             accessible-role: tab;
                             accessible-label: t.label;
                             accessible-item-selected: root.shown-tool == i;
@@ -1968,14 +1968,14 @@ export component Editor inherits Window {
                             Glyph {
                                 y: 8px;
                                 icon: t.icon;
-                                color: root.shown-tool == i ? Theme.text : Theme.muted;
+                                color: root.shown-tool == i ? Theme.text : Theme.toolbar-text;
                                 width: 18px;
                                 height: 18px;
                             }
                             Text {
                                 y: 30px;
                                 text: t.label;
-                                color: root.shown-tool == i ? Theme.text : Theme.muted;
+                                color: root.shown-tool == i ? Theme.text : Theme.toolbar-text;
                                 font-size: 10px;
                             }
                             tool-touch := TouchArea {

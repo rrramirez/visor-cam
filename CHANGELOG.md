@@ -18,6 +18,7 @@ is also what the update window shows.
 - **Voiceovers on the timeline:** a lane under the clips shows where each voiceover plays, so you can see what's narrated and what a cut will affect. The bars move with their clips, split around what you delete and come back with it. Where voiceovers overlap, each has its own row, dimmed where a later one plays instead. Click a bar to go to where it starts and find it under *Voice*, where voiceovers are now numbered.
 
 ### Improved
+- **One window at a time:** opening *Recordings* puts the recorder away, and opening a recording leaves only the editor. When you close the editor you're back in *Recordings*, if you came from there.
 - **Speed goes in steps of 0.25**, for the whole video too. A recording you had set to something in between keeps it until you change it. Agents have to give one of the steps.
 - **Voiceovers come with Add video:** a recording you add to another now brings its voiceovers, voice and camera, over the same moments and at the same *Clip sound*. They're listed after the recording's own, and **⌘Z** takes them out with the rest. Agents' `add_video` and `visor add` bring them too.
 
