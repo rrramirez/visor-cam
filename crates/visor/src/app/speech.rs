@@ -158,6 +158,13 @@ impl App {
         speech.download.as_ref().is_some_and(|d| d.model != model)
     }
 
+    /// Whether the download going on was cancelled, and is about to end.
+    pub fn download_is_ending(&self) -> bool {
+        let speech = self.speech.borrow();
+        let download = speech.download.as_ref();
+        download.is_some_and(|d| d.cancel.load(Ordering::Relaxed))
+    }
+
     /// Downloads a model, because the user asked to.
     pub fn download_model(&self, model: Model) {
         if self.speech.borrow().download.is_some() {

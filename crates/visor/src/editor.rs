@@ -1903,7 +1903,7 @@ impl EditorWindow {
     ) -> Result<(), String> {
         let refused = if paths.is_empty() {
             Some("Nothing to add.")
-        } else if self.export.borrow().is_some() {
+        } else if self.export.borrow().is_some() || self.export_after.get().is_some() {
             Some("Wait for the export to finish, then add it.")
         } else if self.ui.get_finding_pauses() {
             Some("Wait for Remove pauses to finish, then add it.")
@@ -2494,7 +2494,7 @@ impl EditorWindow {
             settings.save();
         }
         self.ui.set_add_error("".into());
-        if self.is_busy() {
+        if self.export_after.get().is_some() || self.voiceover_active() {
             return;
         }
         if choice.waits_for_transcript(&self.project.borrow(), &self.transcript.borrow()) {

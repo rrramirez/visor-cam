@@ -820,6 +820,10 @@ export component Editor inherits Window {
         }
     }
     keys := FocusScope {
+        // Renaming ends once the keyboard is the editor's again. The field
+        // losing it isn't enough: it does to another app too, and gets it
+        // back, but not if it's hidden by then.
+        changed has-focus => { if (self.has-focus) { root.renaming = false; } }
         key-released(event) => {
             if (root.pending-marker >= 0) {
                 root.focus-marker = root.pending-marker;
@@ -1010,10 +1014,7 @@ export component Editor inherits Window {
                         }
                         // Leaving it blank keeps the last name.
                         changed has-focus => {
-                            if (!self.has-focus) {
-                                self.text = root.project-title;
-                                root.renaming = false;
-                            }
+                            if (!self.has-focus) { self.text = root.project-title; }
                         }
                     }
                 }

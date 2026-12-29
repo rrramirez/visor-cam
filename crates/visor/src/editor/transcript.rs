@@ -30,6 +30,9 @@ pub(super) struct Section {
     asking: bool,
     /// Transcribe once the model being downloaded is here.
     then_transcribe: bool,
+    /// The download it waits for was cancelled before: ask again once that
+    /// has ended.
+    ask_after: bool,
     /// Everything again, rather than what's missing.
     again: bool,
     /// Why it failed, or what came of it.
@@ -269,7 +272,11 @@ impl EditorWindow {
         match app.model_state(model) {
             ModelState::Ready => self.start_transcribing(),
             ModelState::Downloading(_) => {
-                self.section.borrow_mut().then_transcribe = true;
+                {
+                    let mut s = self.section.borrow_mut();
+                    s.then_transcribe = true;
+                    s.ask_after = app.download_is_ending();
+                }
                 self.show_transcript_state();
             }
             ModelState::Missing => {
@@ -351,15 +358,19 @@ impl EditorWindow {
     fn download_then_transcribe(&self) {
         let app = app();
         let model = app.settings.borrow().speech_model();
+        let other = app.downloading_other(model);
         {
             let mut s = self.section.borrow_mut();
-            let other = app.downloading_other(model);
             s.then_transcribe = !other;
             if other {
                 s.note = OTHER_MODEL.into();
             }
         }
         self.show_transcript_state();
+        if other {
+            self.export_waited_for(Some(OTHER_MODEL));
+            return;
+        }
         app.download_model(model);
     }
 
@@ -461,7 +472,11 @@ impl EditorWindow {
         };
         self.show_transcript_state();
         if cancelled {
-            self.export_cancelled();
+            // Cancelling took the export that waited: this one was asked for
+            // since, and isn't to end with it.
+            if let Some(choice) = self.export_after.take() {
+                self.export_once_transcribed(choice);
+            }
         } else {
             self.export_waited_for(result.as_ref().err().map(String::as_str));
         }
@@ -578,7 +593,9 @@ impl EditorWindow {
                     failed => failed.map(util::capitalized).unwrap_or_default(),
                 };
                 // Its dialog, if it's still open, offers to try again.
-                let again = !why.is_empty() && !self.ui.get_tr_download_hidden();
+                // Nor was a new one cancelled with the one before it.
+                let ended = std::mem::take(&mut self.section.borrow_mut().ask_after);
+                let again = ended || (!why.is_empty() && !self.ui.get_tr_download_hidden());
                 {
                     let mut s = self.section.borrow_mut();
                     s.then_transcribe = false;

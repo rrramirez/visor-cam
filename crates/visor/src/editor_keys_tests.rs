@@ -331,3 +331,22 @@ fn escape_gives_the_old_name_back() {
     press(&ui, Key::Escape);
     assert_eq!(titles.take(), ["Demo"]);
 }
+
+#[test]
+fn a_name_being_typed_goes_on_after_switching_apps() {
+    let (ui, done) = editor();
+    ui.invoke_focus_name();
+    press(&ui, "N");
+    assert_eq!(done.take(), ["title"]);
+    for active in [false, true] {
+        ui.window()
+            .dispatch_event(WindowEvent::WindowActiveChanged(active));
+        update_timers_and_animations();
+    }
+    press(&ui, "x");
+    assert_eq!(done.take(), ["title"]);
+    // Return hands the keyboard back, for good.
+    press(&ui, Key::Return);
+    press(&ui, " ");
+    assert_eq!(done.take(), ["play"]);
+}
