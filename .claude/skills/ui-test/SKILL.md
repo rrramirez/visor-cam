@@ -93,7 +93,8 @@ there, because Visor has no Edit menu. Find the panel with `windows`: it's title
 **Drag and drop:** `$U dragsrc FILE...` opens a small window ("Visor drag source") whose
 contents drag those files or folders, and prints its `id x y w h`. Drag from its middle to
 the editor with `$U drag x1 y1 x2 y2`. The drag moves slowly on purpose, so AppKit starts a
-drag session.
+drag session. A fifth number holds the button down at the end for that many seconds, for what
+keeps moving under a still mouse (an image's edge past the end of the timeline).
 
 **Timing:** to catch something brief (a progress label), take several shots in a loop right
 after the action. For work that takes a while, make the input big (e.g. pad a video with

@@ -14,6 +14,7 @@ use ffmpeg_next::{
     self as ffmpeg, ChannelLayout, Dictionary, Packet, Rational, codec, encoder, filter, format,
     format::sample::Type, frame, software::scaling,
 };
+use visor_core::still::still_frame;
 use visor_core::{EditList, Micros, Project, TrackKind};
 
 use crate::audio_writer::{CHANNELS, SAMPLE_RATE};
@@ -258,6 +259,8 @@ const GIF_PALETTE_STEP: usize = 3;
 struct Renderer<'a> {
     edit: &'a EditList,
     blurs: &'a [visor_core::Blur],
+    /// The images' footage.
+    stills: Vec<visor_core::Range>,
     fps: u32,
     speed: f64,
     screen: FrameCursor,
@@ -312,6 +315,7 @@ impl<'a> Renderer<'a> {
         let renderer = Self {
             edit: &project.edit,
             blurs: &project.blurs,
+            stills: project.stills(),
             fps,
             speed: project.speed(),
             screen: FrameCursor::new(screen_reader),
@@ -344,8 +348,10 @@ impl<'a> Renderer<'a> {
             .span_at(t_src)?
             .context("screen track has no frames")?;
         // Blurred by when the frame is up, not the time asked for.
+        let (up, until) =
+            still_frame(&self.stills, t_src).map_or((pts, next), |(up, until)| (up, Some(until)));
         let active: Vec<usize> = (0..self.blurs.len())
-            .filter(|&i| self.blurs[i].covers_frame(pts, next))
+            .filter(|&i| self.blurs[i].covers_frame(up, until))
             .collect();
         let (_, screen) = self
             .screen

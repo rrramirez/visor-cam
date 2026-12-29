@@ -99,14 +99,13 @@ pub fn place_before(p: &Project, before: Option<Micros>) -> Result<Option<Micros
 /// The edit with the removed stretch at `t` brought back, next to the clip
 /// it was removed from.
 pub fn bring_back_at(p: &Project, t: Micros) -> Result<EditList, String> {
-    let removed = p.edit.removed(p.duration_us);
+    let removed = p.removed();
     let r = removed
         .iter()
         .find(|r| (r.range.0..r.range.1).contains(&t))
         .ok_or_else(|| format!("Nothing is removed at {}.", at(t)))?;
-    let mut edit = p.edit.clone();
-    edit.bring_back(p.duration_us, r.range);
-    Ok(edit)
+    p.bring_back(r.range)
+        .ok_or_else(|| format!("Nothing is removed at {}.", at(t)))
 }
 
 /// The edit with every one of `ranges` removed, closing up the space;
@@ -508,8 +507,7 @@ pub fn recording_json(
     let range = |r: &Range| json!([secs(r.0), secs(r.1)]);
     let clips: Vec<Value> = p.edit.ranges().iter().map(range).collect();
     let removed: Vec<Value> = p
-        .edit
-        .removed(p.duration_us)
+        .removed()
         .iter()
         .map(|r| {
             json!({
@@ -618,6 +616,38 @@ mod tests {
             },
         ];
         p
+    }
+
+    #[test]
+    fn an_images_unused_footage_isnt_told_as_removed() {
+        use visor_core::still::{STILL_LEN, still_edit};
+        let mut p = demo();
+        p.add(visor_core::Addition {
+            duration_us: STILL_LEN,
+            pieces: vec![visor_core::Take {
+                start_us: 0,
+                duration_us: STILL_LEN,
+                tracks: Default::default(),
+                added: true,
+                still: true,
+            }],
+            edit: still_edit(),
+            markers: Vec::new(),
+            blurs: Vec::new(),
+            voiceovers: Vec::new(),
+            size: None,
+        });
+        let v = recording_json(&p, "/r", &[], false);
+        assert_eq!(v["recorded_seconds"], 137.0);
+        assert_eq!(v["kept_seconds"], 20.0);
+        assert_eq!(v["removed"].as_array().unwrap().len(), 1);
+        assert_eq!(v["clips"][3], json!([77.0, 80.0]));
+        assert!(bring_back_at(&p, 30 * S).is_err());
+        // Deleted, it can be brought back.
+        p.edit = remove_ranges(&p, &[(77 * S, 80 * S)], 0).unwrap();
+        let back = bring_back_at(&p, 78 * S).unwrap();
+        assert!(back.ranges().contains(&Range(77 * S, 80 * S)));
+        assert!(!back.ranges().iter().any(|r| r.len() > 12 * S));
     }
 
     fn r(a: Micros, b: Micros) -> Range {

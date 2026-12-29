@@ -7,10 +7,11 @@ import { IconButton, PillButton, SectionLabel, Card, CollapsibleSection, LevelMe
 // fractions (0..1) of it.
 
 // A clip: where it plays, where it is with what was deleted next to it
-// (which moves with it), where its part of the recording starts (as a
-// fraction of the recording), how wide all of the recording would be at its
+// (which moves with it), where its part of the filmstrip and waveform
+// starts (as a fraction of them), how wide all of those would be at its
 // speed (as a fraction of the timeline), its speed ("2×", or nothing at
-// normal speed), and how long it is.
+// normal speed), which of `still-thumbs` it shows instead if it's an image
+// (else -1), and how long it is.
 export struct Clip {
     start: float,
     end: float,
@@ -19,6 +20,7 @@ export struct Clip {
     src-start: float,
     content-width: float,
     speed: string,
+    still: int,
     label: string,
 }
 
@@ -47,14 +49,15 @@ export struct BlurRow {
 }
 
 // A stretch deleted from the recording: where it is on the timeline, where
-// it starts in the recording (a fraction of it), how wide all of the
-// recording would be at its clip's speed, the clip it would come back at, and
-// how long it is.
+// it starts in the filmstrip, how wide all of that would be at the speed
+// it's drawn at, and which image it is, as for a clip, the clip it would
+// come back at, and how long it is.
 export struct Gone {
     start: float,
     end: float,
     src-start: float,
     content-width: float,
+    still: int,
     clip: int,
     label: string,
 }
@@ -99,6 +102,20 @@ export struct Thumb {
     image: image,
     start: float,
     end: float,
+}
+
+// An image's picture, repeated along its clip.
+component StillStrip inherits Rectangle {
+    in property <image> picture;
+    property <length> tile: max(20px, self.height * self.picture.width / max(1, self.picture.height));
+    clip: true;
+    for k in min(200, ceil(self.width / self.tile)): Image {
+        x: k * root.tile;
+        width: root.tile;
+        height: root.height;
+        source: root.picture;
+        image-fit: cover;
+    }
 }
 
 component SideButton inherits Rectangle {
@@ -372,14 +389,37 @@ export component Editor inherits Window {
     // Puts back deleted stretch `removed[i]`.
     callback bring-back(int);
 
+    // An image's edge can go past what's on the timeline: held beyond its
+    // end, the image keeps getting longer, by `image-step` of the timeline
+    // at a time, until `drag-furthest`. `drag-label` is how long it is.
+    in property <float> image-step;
+    in-out property <string> drag-label;
+    in-out property <bool> drag-furthest;
+    property <float> drag-pointer;
+    property <float> drag-extra;
+    Timer {
+        interval: 50ms;
+        running: root.drag-clip >= 0 && root.drag-label != "" && !root.drag-furthest
+            && (root.drag-end ? root.drag-pointer > 1.003 : root.drag-pointer < -0.003);
+        triggered => {
+            root.drag-extra += root.drag-end ? root.image-step : -root.image-step;
+            root.drag-edge(root.drag-pointer);
+        }
+    }
+
     function grab-edge(clip: int, end: bool, pos: float) {
+        root.drag-label = "";
+        root.drag-furthest = false;
+        root.drag-pointer = pos;
+        root.drag-extra = 0;
         root.drag-clip = clip;
         root.drag-end = end;
         root.drag-pos = pos;
     }
     function drag-edge(pos: float) {
-        root.drag-pos = pos;
-        root.preview(root.drag-clip, pos, root.drag-end);
+        root.drag-pointer = pos;
+        root.drag-pos = pos + root.drag-extra;
+        root.preview(root.drag-clip, root.drag-pos, root.drag-end);
     }
     // Picks the edge, and moves it there if it was dragged.
     function release-edge(clip: int, end: bool, dragged: bool, moved: bool) {
@@ -467,7 +507,9 @@ export component Editor inherits Window {
     in-out property <float> sel-start: -1;
     in-out property <float> sel-end: -1;
     property <bool> has-selection: sel-start >= 0 && sel-end > sel-start;
+    // The filmstrip and waveform are of what was recorded, without images.
     in property <[Thumb]> thumbs;
+    in property <[image]> still-thumbs;
     in property <string> wave-path;
     in property <bool> can-undo;
     in property <bool> can-redo;
@@ -999,7 +1041,7 @@ export component Editor inherits Window {
                                                         background: Theme.surface-3;
                                                     }
                                                     AddMenuRow {
-                                                        text: "Choose video files…";
+                                                        text: "Choose videos or images…";
                                                         clicked => { root.add-files(); keys.focus(); add-menu.close(); }
                                                     }
                                                     AddMenuRow {
@@ -1571,9 +1613,9 @@ export component Editor inherits Window {
                 }
 
                 // Each clip shows its part of the recording's thumbnails and
-                // waveform, drawn at the recording's length and shifted. Drag
-                // one to move it (the others make room), or click it to
-                // select it.
+                // waveform, drawn at the recording's length and shifted; an
+                // image shows its picture. Drag one to move it (the others
+                // make room), or click it to select it.
                 for c[i] in root.clips: Rectangle {
                     property <bool> moving: root.moving-clip == i;
                     property <length> content-w: c.content-width * track.width;
@@ -1614,7 +1656,14 @@ export component Editor inherits Window {
                             visible: parent.width > self.after + self.preferred-width + 12px;
                         }
                     }
+                    if c.still >= 0: StillStrip {
+                        y: 16px;
+                        height: 46px;
+                        picture: root.still-thumbs[c.still];
+                        opacity: 0.85;
+                    }
                     for t in root.thumbs: Image {
+                        visible: c.still < 0;
                         x: parent.content-x - parent.gap + t.start * parent.content-w;
                         y: 16px;
                         width: (t.end - t.start) * parent.content-w;
@@ -1624,6 +1673,7 @@ export component Editor inherits Window {
                         opacity: 0.85;
                     }
                     Path {
+                        visible: c.still < 0;
                         x: parent.content-x - parent.gap;
                         y: 64px;
                         width: parent.content-w;
@@ -1688,7 +1738,14 @@ export component Editor inherits Window {
                     Rectangle {
                         clip: true;
                         background: Theme.bg;
+                        if g.still >= 0: StillStrip {
+                            y: 16px;
+                            height: 46px;
+                            picture: root.still-thumbs[g.still];
+                            opacity: 0.25;
+                        }
                         for t in root.thumbs: Image {
+                            visible: g.still < 0;
                             x: (t.start - g.src-start) * g.content-width * track.width;
                             y: 16px;
                             width: (t.end - t.start) * g.content-width * track.width;
@@ -1906,6 +1963,21 @@ export component Editor inherits Window {
                     drag(f) => { root.drag-edge(max(c.start, f)); }
                     release(dragged, moved) => { root.release-edge(i, true, dragged, moved); }
                     cancel => { root.cancel-edge(); }
+                }
+
+                // How long an image will show, by the edge being dragged.
+                if root.drag-clip >= 0 && root.drag-label != "": Rectangle {
+                    x: max(0px, min(track.width - self.width, root.drag-pos * track.width - self.width / 2));
+                    y: track.ruler + 20px;
+                    width: drag-text.preferred-width + 14px;
+                    height: 20px;
+                    border-radius: 4px;
+                    background: #141518f2;
+                    drag-text := Text {
+                        text: root.drag-label;
+                        color: Theme.text;
+                        font-size: Theme.font-small;
+                    }
                 }
 
                 // The picked blur's edges: drag one to change when it starts

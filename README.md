@@ -76,11 +76,14 @@ Electron) and FFmpeg. See [DESIGN.md](DESIGN.md) for the architecture.
      the end or, with *At the playhead* chosen under the button, right where
      the playhead was.
    - **Add video**: *Add video…* adds another Visor recording (from the recent
-     ones, or any folder) or video files (MP4, MOV, M4V, MKV, WebM) as clips,
-     at the end or at the playhead (the same choice as for *Record more*, also
+     ones, or any folder), video files (MP4, MOV, M4V, MKV, WebM) or images
+     (PNG, JPEG, WebP: a title card, a logo, a screenshot) as clips, at the end or at the playhead (the same choice as for *Record more*, also
      in this menu); or drop them on the editor. A recording comes as you edited
-     it, with its markers, blurs and voiceovers. They're copied in, and
-     **⌘Z** takes them out again. To start a recording from video files
+     it, with its markers, blurs and voiceovers. An image shows whole, in black
+     bars if it's another shape, for 3 seconds; drag either edge of its clip to
+     make that shorter or longer, up to 60 seconds. To go past the end of the
+     timeline, hold the edge beyond it. They're copied in, and **⌘Z** takes
+     them out again. To start a recording from video files
      instead, use *New from Video…* in the menu bar or "or start from a video…"
      in the recorder.
    - **Voiceover**: *Record voiceover…* records your voice and/or camera
@@ -162,8 +165,8 @@ visor stop                                   # prints the folder and markers
 visor stop --open-editor                     # ...and opens it for you to edit
 visor discard
 visor start --folder "$FOLDER"               # record more onto a stopped recording
-visor add intro.mp4 ~/Movies/Visor/Outro     # add videos or recordings at its end
-visor add intro.mp4 --before 0               # ...or before the clip at 0:00
+visor add intro.mp4 ~/Movies/Visor/Outro     # add videos, images or recordings at its end
+visor add title.png --before 0               # ...or an image, before the clip at 0:00
 visor import phone.mov --name "App tour"     # start a recording from video files
 visor voiceover delete 1                     # delete a voiceover (as info lists them)
 visor remove 12 19.5                         # remove 0:12–0:19.5 (recorded time)

@@ -19,6 +19,20 @@ pub fn thumbnails(
     count: usize,
     height: u32,
 ) -> anyhow::Result<Vec<(Micros, PreviewFrame)>> {
+    let times: Vec<Micros> = (0..count as u64)
+        .map(|i| duration * (2 * i + 1) / (2 * count.max(1) as u64))
+        .collect();
+    thumbnails_at(dir, parts, &times, height)
+}
+
+/// Thumbnails `height` pixels tall of the frames shown at `times`, with
+/// their own times.
+pub fn thumbnails_at(
+    dir: &Path,
+    parts: &[Part],
+    times: &[Micros],
+    height: u32,
+) -> anyhow::Result<Vec<(Micros, PreviewFrame)>> {
     let (w, h) = VideoReader::open_parts(dir, parts, None)?.size();
     let th = height.max(2) & !1;
     let tw = ((u64::from(w) * u64::from(th) / u64::from(h.max(1))) as u32 + 1) & !1;
@@ -27,9 +41,8 @@ pub fn thumbnails(
         parts,
         Some((format::Pixel::RGBA, tw, th)),
     )?);
-    let mut out = Vec::with_capacity(count);
-    for i in 0..count {
-        let t = duration * (2 * i as u64 + 1) / (2 * count.max(1) as u64);
+    let mut out = Vec::with_capacity(times.len());
+    for &t in times {
         if let Some((pts, f)) = cursor.at(t)? {
             out.push((pts, PreviewFrame::from_frame(f)));
         }

@@ -21,7 +21,8 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use ffmpeg_next::{format, frame, software::scaling};
 use visor_core::project::{MAX_SPEED, MIN_SPEED};
-use visor_core::{Blur, EditList, Micros, Project, TrackKind};
+use visor_core::still::still_frame;
+use visor_core::{Blur, EditList, Micros, Project, Range, TrackKind};
 
 use crate::Resampler;
 use crate::audio_writer::{CHANNELS, SAMPLE_RATE};
@@ -142,10 +143,12 @@ impl Player {
         let (video_tx, video_rx) = unbounded();
         {
             let (shared, clock, edit) = (shared.clone(), clock.clone(), edit.clone());
-            let blurs = project.blurs.clone();
+            let (blurs, stills) = (project.blurs.clone(), project.stills());
             thread::Builder::new()
                 .name("visor-player-video".into())
-                .spawn(move || video_loop(screen, camera, edit, blurs, shared, clock, video_rx))?;
+                .spawn(move || {
+                    video_loop(screen, camera, edit, blurs, stills, shared, clock, video_rx);
+                })?;
         }
         let muted = Arc::new(AtomicBool::new(false));
         let audio_tx = if let Some(sound) = sound {
@@ -391,11 +394,13 @@ impl Clock {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn video_loop(
     mut screen: FrameCursor,
     mut camera: Option<FrameCursor>,
     mut edit: EditList,
     mut blurs: Vec<Blur>,
+    stills: Vec<Range>,
     shared: Arc<Shared>,
     clock: Arc<Mutex<Clock>>,
     rx: Receiver<Cmd>,
@@ -483,7 +488,9 @@ fn video_loop(
         let span = if blurs.is_empty() {
             None
         } else {
-            screen.span_at(target).ok().flatten()
+            still_frame(&stills, target)
+                .map(|(up, until)| (up, Some(until)))
+                .or_else(|| screen.span_at(target).ok().flatten())
         };
         let active: Vec<usize> = match span {
             Some((pts, next)) => (0..blurs.len())

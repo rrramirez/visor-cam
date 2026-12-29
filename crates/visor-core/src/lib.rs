@@ -7,6 +7,7 @@ pub mod layout;
 pub mod library;
 pub mod media;
 pub mod project;
+pub mod still;
 pub mod time;
 
 pub use clock::MediaClock;

@@ -10,7 +10,8 @@
 //   front <pid>                    -> brings that app to the front
 //   click <x> <y> [shift|cmd]      -> left click (with a modifier held)
 //   dclick <x> <y>                 -> double-click
-//   drag <x1> <y1> <x2> <y2>       -> press, move slowly, release (starts drag sessions too)
+//   drag <x1> <y1> <x2> <y2> [s]   -> press, move slowly, hold s seconds (0.5), release
+//                                     (starts drag sessions too)
 //   scroll <x> <y> <dy>            -> scroll by dy pixels (positive = up)
 //   key <keycode> [cmd,shift,alt]  -> key press, with real modifier presses around it
 //   type <text>                    -> types text
@@ -109,7 +110,8 @@ case "drag":
         let f = Double(i) / 60
         mouse(.leftMouseDragged, x1 + 10 + (x2 - x1 - 10) * f, y1 + (y2 - y1) * f); usleep(30_000)
     }
-    for _ in 1...10 { mouse(.leftMouseDragged, x2, y2); usleep(50_000) }
+    // Held at the end for [hold] seconds, for what keeps moving under a still mouse.
+    for _ in 0..<Int((a.count > 6 ? num(6) : 0.5) * 20) { mouse(.leftMouseDragged, x2, y2); usleep(50_000) }
     mouse(.leftMouseUp, x2, y2)
 case "scroll":
     let dy = Int32(a[4])!

@@ -59,8 +59,14 @@ clip's speed, so its width changes and what's after it moves. Each clip is a `Cl
 its block (with what was deleted next to it, which moves with it), and where
 its part of the recording starts. The thumbnails and waveform are made once
 for the whole recording; each clip and dimmed part draws them shifted so its
-part shows, and clips the rest. They're drawn as wide as the whole recording
-would be at that clip's speed (`content-width`).
+part shows, and clips the rest. They're made of the footage without images
+(`Project::footage_parts`, "footage time"), or an image's long unused footage
+would leave the rest a few thumbnails. They're drawn as wide as all of it would
+be at that clip's speed (`content-width`). An image's clip repeats its own picture (`still-thumbs`) instead, and
+has no waveform.
+
+The timeline is `Layout::duration` long, which images make shorter than
+`duration_us`: fractions of it are always of the former.
 
 **Speed.** The *Speed* section sets the selected clip's speed and the whole
 video's, both with a `SpeedRow` in steps of 0.25. The clip is the one the
@@ -86,7 +92,11 @@ something plays, after both speeds; "Keeping X of Y" is about the recording.
   part seeks to what plays after it on the timeline.
 - clip edges (`CutEdge` with `inside: true`): drag to show less of the
   recording or more of what was deleted next to it (over its dimmed part), previewing the clip's first
-  or last frame; click one and **← →** nudges it a frame (held nudges are one
+  or last frame. An image has no dimmed part to drag over: its edge goes over
+  the clips beside it, and held past the timeline's end it keeps going
+  (a timer adds to `drag-extra`, `IMAGE_STEP` at a time). As its picture
+  doesn't change, a label by the edge says how long it will show;
+  click one and **← →** nudges it a frame (held nudges are one
   undo step, via `nudged`);
 - blur bands (`BlurBand`, one per part of a blur that plays) and the picked
   blur's edges, marker flags and the thumbnail mark, placed by

@@ -1040,7 +1040,7 @@ impl App {
         match (kind, range) {
             (EditKind::Remove, Some((a, b))) => edit.cut_joining(a, b, SLIVER),
             (EditKind::Trim, Some((a, b))) => edit.trim_joining(a, b, SLIVER),
-            _ => edit = EditList::full(duration),
+            _ => edit = current.restored(),
         }
         if edit.duration() == 0 {
             return Err("That would remove the whole recording.".into());
@@ -1049,6 +1049,7 @@ impl App {
             Some(editor) => editor.apply_agent_edit(edit)?,
             None => {
                 let mut project = current;
+                project.blurs = project.carried_blurs(&edit);
                 project.edit = edit;
                 project.save(&dir).map_err(|e| e.to_string())?;
                 project
@@ -1087,6 +1088,7 @@ impl App {
                 let mut deleted_voiceovers = false;
                 let renamed = match change {
                     Change::Edit(edit) => {
+                        p.blurs = p.carried_blurs(&edit);
                         p.edit = edit;
                         false
                     }
@@ -1502,9 +1504,10 @@ impl App {
         json!({"folder": root.display().to_string(), "recordings": recordings})
     }
 
-    /// Adds video files or other recordings to a recording, at its end or
-    /// before the clip at `before_seconds`: through its editor when open (the user can undo it), else copied in
-    /// off the UI thread and saved.
+    /// Adds video files, images or other recordings to a recording, at its
+    /// end or before the clip at `before_seconds`: through its editor when
+    /// open (the user can undo it), else copied in off the UI thread and
+    /// saved.
     fn agent_add(&self, args: &Value, reply: Reply) {
         let request = self.agent_recording(args).and_then(|dir| {
             let paths: Vec<PathBuf> = match arg(args, "paths") {
@@ -1516,7 +1519,9 @@ impl App {
                 _ => Vec::new(),
             };
             if paths.is_empty() {
-                return Err("Say what to add: paths, the video files or recording folders.".into());
+                return Err(
+                    "Say what to add: paths, the video or image files or recording folders.".into(),
+                );
             }
             for path in &paths {
                 if !path.is_absolute() {
@@ -1859,7 +1864,16 @@ fn added_json(
     let added: Vec<Value> = starts
         .iter()
         .zip(ends)
-        .map(|(&a, b)| json!({"start_seconds": seconds(a), "end_seconds": seconds(b)}))
+        .map(|(&a, b)| {
+            // Of an image, what shows.
+            let clips = project.edit.ranges().iter();
+            let shown = clips.filter(|r| r.0 >= a && r.1 <= b);
+            let (a, b) = match project.still_at(a) {
+                Some(_) => shown.fold((b, a), |s, r| (s.0.min(r.0), s.1.max(r.1))),
+                None => (a, b),
+            };
+            json!({"start_seconds": seconds(a), "end_seconds": seconds(b)})
+        })
         .collect();
     json!({
         "folder": dir.display().to_string(),
@@ -2059,6 +2073,50 @@ fn area_arg(args: &Value, display: &DisplayInfo) -> Result<Rect, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_added_image_is_told_by_what_shows_of_it() {
+        use visor_core::EditList;
+        use visor_core::still::{STILL_LEN, still_edit};
+        const S: Micros = 1_000_000;
+        let part = |duration_us, still, edit| visor_core::Addition {
+            duration_us,
+            pieces: vec![visor_core::Take {
+                start_us: 0,
+                duration_us,
+                tracks: Default::default(),
+                added: true,
+                still,
+            }],
+            edit,
+            markers: Vec::new(),
+            blurs: Vec::new(),
+            voiceovers: Vec::new(),
+            size: None,
+        };
+        let mut p = visor_core::Project::new("Demo", "", 20 * S);
+        let starts = p.add_all(
+            [
+                part(STILL_LEN, true, still_edit()),
+                part(5 * S, false, EditList::full(5 * S)),
+            ],
+            None,
+        );
+        let v = added_json(Path::new("/r"), &p, &starts, false);
+        assert_eq!(
+            v["added"],
+            json!([
+                {"start_seconds": 77.0, "end_seconds": 80.0},
+                {"start_seconds": 137.0, "end_seconds": 142.0}
+            ])
+        );
+        // Where recorded time ends: trimming to it keeps all of them.
+        assert_eq!(v["recorded_seconds"], 142.0);
+        let end = time_arg(&v, "recorded_seconds").unwrap();
+        let mut trimmed = p.edit.clone();
+        trimmed.trim_joining(0, end, SLIVER);
+        assert_eq!(trimmed, p.edit);
+    }
 
     #[test]
     fn only_arguments_that_replace_what_is_gone_do() {

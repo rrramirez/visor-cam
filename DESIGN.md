@@ -128,6 +128,7 @@ portal + GStreamer).
   system.m4a        # optional
   screen-2.mp4 …    # a take recorded onto it later (Record more), likewise
   screen-3.mov      # a video added to it (Add video), picture and sound
+  screen-4.mp4      # an image added to it, drawn as a video
   exports/
     Untitled.mp4
 ```

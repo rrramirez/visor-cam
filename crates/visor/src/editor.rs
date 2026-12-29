@@ -22,6 +22,9 @@ use crate::{BlurBand, BlurRow, Clip, Editor, Gone, MarkerMark, Thumb, Tick};
 
 const THUMBNAILS: usize = 24;
 const WAVE_BUCKETS: usize = 600;
+/// How much longer an image gets every 50 ms with its edge held past the
+/// timeline's end.
+const IMAGE_STEP: Micros = 250_000;
 /// Ticks with nothing to update before the UI timer stops.
 const IDLE_TICKS: u32 = 2;
 
@@ -106,6 +109,9 @@ struct AddJob {
 /// were.
 enum Step {
     Edit(EditList),
+    /// The edit and the blurs that changed with it (over an image made to
+    /// show for longer).
+    EditAndBlurs(EditList, Vec<Blur>),
     Markers(Vec<Marker>),
     Blurs(Vec<Blur>),
     /// Recordings or videos added: undoing takes them out (to redo).
@@ -114,6 +120,46 @@ enum Step {
     /// second one does (or last), taken out (to undo), to put back.
     TakenOut(Micros, Option<Micros>, Addition),
     Voiceovers(Vec<visor_core::Voiceover>),
+}
+
+impl Step {
+    /// The edit and the blurs it goes back to, if it does to one.
+    fn edit_and_blurs(&mut self) -> (Option<&mut EditList>, Option<&mut Vec<Blur>>) {
+        match self {
+            Step::Edit(edit) => (Some(edit), None),
+            Step::EditAndBlurs(edit, blurs) => (Some(edit), Some(blurs)),
+            Step::Blurs(blurs) => (None, Some(blurs)),
+            _ => (None, None),
+        }
+    }
+}
+
+/// The step back from `project`'s edit and blurs, as they change to
+/// `blurs` with the edit.
+fn edit_step(project: &Project, blurs: &[Blur]) -> Step {
+    let edit = project.edit.clone();
+    if project.blurs == blurs {
+        Step::Edit(edit)
+    } else {
+        Step::EditAndBlurs(edit, project.blurs.clone())
+    }
+}
+
+/// Makes the last step, an edit's, part of the edit's before it: going back
+/// then goes back to what that one does.
+fn merge_edit_steps(steps: &mut Vec<Step>) {
+    let [.., before @ (Step::Edit(_) | Step::EditAndBlurs(..)), last] = steps.as_mut_slice() else {
+        return;
+    };
+    let blurs = match last {
+        Step::Edit(_) => None,
+        Step::EditAndBlurs(_, blurs) => Some(std::mem::take(blurs)),
+        _ => return,
+    };
+    if let (Step::Edit(edit), Some(blurs)) = (&mut *before, blurs) {
+        *before = Step::EditAndBlurs(std::mem::take(edit), blurs);
+    }
+    steps.pop();
 }
 
 /// An addition that can be undone.
@@ -143,15 +189,17 @@ fn add_take_to_steps(
     place: Option<Micros>,
 ) {
     for step in steps {
-        match step {
-            Step::Edit(edit) => edit.insert(clip, place),
-            Step::Markers(m) => {
-                visor_core::project::keep_before(m, clip.0);
-                m.extend(markers.iter().cloned());
-                m.sort_by_key(|m| m.at_us);
-            }
-            Step::Blurs(b) => visor_core::project::carry_blurs(b, recorded_end, clip),
-            Step::Added(_) | Step::TakenOut(..) | Step::Voiceovers(_) => {}
+        let (edit, blurs) = step.edit_and_blurs();
+        if let Some(edit) = edit {
+            edit.insert(clip, place);
+        }
+        if let Some(b) = blurs {
+            visor_core::project::carry_blurs(b, recorded_end, clip);
+        }
+        if let Step::Markers(m) = step {
+            visor_core::project::keep_before(m, clip.0);
+            m.extend(markers.iter().cloned());
+            m.sort_by_key(|m| m.at_us);
         }
     }
 }
@@ -171,11 +219,19 @@ fn add_to_steps(
 ) -> Vec<EditList> {
     let mut before = Vec::new();
     for step in steps {
+        let (edit, blurs) = step.edit_and_blurs();
+        if let Some(edit) = edit {
+            before.push(edit.clone());
+            edit.insert_edit(&part.edit, at, place);
+        }
+        if let Some(b) = blurs {
+            b.extend(part.blurs.iter().map(|x| Blur {
+                start_us: at + x.start_us,
+                end_us: at + x.end_us,
+                ..x.clone()
+            }));
+        }
         match step {
-            Step::Edit(edit) => {
-                before.push(edit.clone());
-                edit.insert_edit(&part.edit, at, place);
-            }
             Step::Markers(m) => {
                 // As `Project::add` keeps one at the end before it.
                 visor_core::project::keep_before(m, at);
@@ -185,13 +241,8 @@ fn add_to_steps(
                 }));
                 m.sort_by_key(|m| m.at_us);
             }
-            Step::Blurs(b) => b.extend(part.blurs.iter().map(|x| Blur {
-                start_us: at + x.start_us,
-                end_us: at + x.end_us,
-                ..x.clone()
-            })),
             Step::Voiceovers(v) => v.extend(part.voiceovers.iter().map(|x| x.clone().later(at))),
-            Step::Added(_) | Step::TakenOut(..) => {}
+            _ => {}
         }
     }
     before
@@ -203,18 +254,21 @@ fn add_to_steps(
 fn strip_from_steps(steps: &mut [Step], at: Micros, before: Vec<EditList>) {
     let mut before = before.into_iter();
     for step in steps {
-        match step {
-            Step::Edit(edit) => {
-                // The steps below an addition don't change until it's
-                // undone, so there's one for each.
-                if let Some(before) = before.next() {
-                    *edit = before;
-                }
+        let (edit, blurs) = step.edit_and_blurs();
+        if let Some(edit) = edit {
+            // The steps below an addition don't change until it's undone,
+            // so there's one for each.
+            if let Some(before) = before.next() {
+                *edit = before;
             }
+        }
+        if let Some(b) = blurs {
+            b.retain(|b| b.start_us < at);
+        }
+        match step {
             Step::Markers(m) => m.retain(|m| m.at_us < at),
-            Step::Blurs(b) => b.retain(|b| b.start_us < at),
             Step::Voiceovers(v) => v.retain(|v| !v.is_from(at)),
-            Step::Added(_) | Step::TakenOut(..) => {}
+            _ => {}
         }
     }
 }
@@ -687,8 +741,8 @@ impl EditorWindow {
             }
         });
         on!(on_restore, |e| {
-            let d = e.duration();
-            e.apply(|edit| *edit = EditList::full(d));
+            let whole = e.project.borrow().restored();
+            e.apply(|edit| *edit = whole);
         });
         on!(on_undo, |e| e.undo_redo(true));
         on!(on_redo, |e| e.undo_redo(false));
@@ -702,17 +756,24 @@ impl EditorWindow {
             let Some(t) = e.clip_edge_time(index, end, f) else {
                 return;
             };
-            if let Some((_, _, shown)) = e.clip_edge_moved(index, end, t) {
+            if let Some((edit, at, shown)) = e.clip_edge_moved(index, end, t) {
+                let stopped = if end { t > at } else { t < at };
+                e.show_image_drag(index, &edit, stopped);
+                // Never what's blurred in an image without its blur.
+                if !e.project.borrow().stills().is_empty() {
+                    let blurs = e.project.borrow().carried_blurs(&edit);
+                    e.control().set_blurs(blurs);
+                }
                 e.control().preview(shown);
             }
         });
         on!(on_cut_at_playhead, |e| e.cut_at_playhead());
         on!(on_bring_back, |e, index| {
-            let d = e.duration();
-            if let Ok(i) = usize::try_from(index) {
-                e.apply(|edit| {
-                    bring_back_shown(edit, d, i);
-                });
+            let edit = usize::try_from(index)
+                .ok()
+                .and_then(|i| bring_back_shown(&e.project.borrow(), i));
+            if let Some(edit) = edit {
+                e.apply(|e| *e = edit);
             }
         });
         on!(on_move_clip, |e, from, to| {
@@ -748,6 +809,7 @@ impl EditorWindow {
         });
         // Back from a preview, which may be inside a cut, to a kept frame.
         on!(on_drag_ended, |e| {
+            e.show_blurs_as_saved();
             let pos = e.player.borrow().position();
             e.control().seek(pos);
         });
@@ -1207,7 +1269,7 @@ impl EditorWindow {
     /// removed next to the clip it would come back at.
     fn layout(&self) -> Layout {
         let p = self.project.borrow();
-        Layout::new(&p.edit, p.duration_us)
+        Layout::of(&p)
     }
 
     /// Where on the timeline (0..1) source time `t` is.
@@ -1374,7 +1436,7 @@ impl EditorWindow {
     }
 
     /// The edit with one edge of a clip moved to `t` (see
-    /// `EditList::with_clip_edge_moved`), where the edge then is, and the
+    /// `Project::with_clip_edge_moved`), where the edge then is, and the
     /// frame to show for it: the clip's first, or its last.
     fn clip_edge_moved(
         &self,
@@ -1382,22 +1444,24 @@ impl EditorWindow {
         end: bool,
         t: Micros,
     ) -> Option<(EditList, Micros, Micros)> {
-        let d = self.duration();
-        let current = self.project.borrow().edit.clone();
+        let (current, bounds) = {
+            let p = self.project.borrow();
+            (p.edit.clone(), p.edge_bounds(index, end)?)
+        };
         let r = *current.ranges().get(index)?;
         // Less than a frame from another clip's part of the recording (or
-        // either end of it), or from its own other edge, would leave a
+        // how far it can go), or from its own other edge, would leave a
         // flash frame: take it all, or none of it.
         let others = current
             .ranges()
             .iter()
             .enumerate()
             .filter(|&(i, _)| i != index);
-        let mut t = t.min(d);
-        let near = |a: Micros, b: Micros| self.frames_at(a.abs_diff(b) as f64) < 1.0;
+        let mut t = t;
+        let near = |a, b| under_a_frame(a, b, self.fps());
         if end {
             let next = others.map(|(_, o)| o.0).filter(|&s| s >= r.1).min();
-            let next = next.unwrap_or(d);
+            let next = next.unwrap_or(bounds.1).min(bounds.1);
             if t < next && near(t, next) {
                 t = next;
             } else if near(t, r.0) {
@@ -1405,14 +1469,14 @@ impl EditorWindow {
             }
         } else {
             let prev = others.map(|(_, o)| o.1).filter(|&e| e <= r.0).max();
-            let prev = prev.unwrap_or(0);
+            let prev = prev.unwrap_or(0).max(bounds.0);
             if t > prev && near(t, prev) {
                 t = prev;
             } else if near(t, r.1) {
                 t = r.1;
             }
         }
-        let edit = current.with_clip_edge_moved(d, index, end, t)?;
+        let edit = self.project.borrow().with_clip_edge_moved(index, end, t)?;
         // Where the edge ended up, and the frame by it, in its clip.
         let shown = match edit.ranges().get(index) {
             Some(c) if edit.ranges().len() == current.ranges().len() => {
@@ -1433,6 +1497,27 @@ impl EditorWindow {
         Some((edit, t, shown))
     }
 
+    /// Says how long an image will show with its edge dragged (`edit`): its
+    /// picture doesn't change, so nothing else would. `stopped`: the edge
+    /// can't go as far as it's dragged.
+    fn show_image_drag(&self, index: usize, edit: &EditList, stopped: bool) {
+        let p = self.project.borrow();
+        let clip = p.edit.ranges().get(index);
+        if clip.and_then(|c| p.still_at(c.0)).is_none() {
+            return;
+        }
+        let gone = edit.ranges().len() < p.edit.ranges().len();
+        let label = match edit.ranges().get(index) {
+            Some(c) if !gone => {
+                let plays = edit.clip_speed(index).played(c.len());
+                util::clock_tenths((plays as f64 / p.speed()).round() as Micros)
+            }
+            _ => "Deleted".to_string(),
+        };
+        self.ui.set_drag_label(label.into());
+        self.ui.set_drag_furthest(stopped);
+    }
+
     /// Moves one edge of a clip to `t` and shows the frame by it (see
     /// `clip_edge_moved`). `merge` makes it part of the last step to undo.
     fn move_clip_edge(&self, index: usize, end: bool, t: Micros, merge: bool) {
@@ -1444,12 +1529,13 @@ impl EditorWindow {
         // Not moved: back from the drag's preview to where it was.
         let Some((_, t, shown)) = moved.filter(|(edit, ..)| self.project.borrow().edit == *edit)
         else {
+            self.show_blurs_as_saved();
             let pos = self.player.borrow().position();
             self.control().seek(pos);
             return;
         };
         if merge && self.undo.borrow().len() > steps {
-            self.undo.borrow_mut().pop();
+            merge_edit_steps(&mut self.undo.borrow_mut());
         }
         // Still picked where it now is, unless its clip went away.
         self.pick_edge(Some((end, t)));
@@ -1574,8 +1660,11 @@ impl EditorWindow {
                 .set_kept_label("That would remove everything; nothing changed.".into());
             return false;
         }
-        self.undo.borrow_mut().push(Step::Edit(before));
+        let blurs = self.project.borrow().carried_blurs(&after);
+        let step = edit_step(&self.project.borrow(), &blurs);
+        self.undo.borrow_mut().push(step);
         self.redo.borrow_mut().clear();
+        self.project.borrow_mut().blurs = blurs;
         self.set_edit(after);
         self.ui.set_sel_start(-1.0);
         self.ui.set_sel_end(-1.0);
@@ -1595,6 +1684,12 @@ impl EditorWindow {
             Step::Edit(edit) => {
                 to.borrow_mut()
                     .push(Step::Edit(self.project.borrow().edit.clone()));
+                self.set_edit(edit);
+            }
+            Step::EditAndBlurs(edit, blurs) => {
+                let step = edit_step(&self.project.borrow(), &blurs);
+                to.borrow_mut().push(step);
+                self.project.borrow_mut().blurs = blurs;
                 self.set_edit(edit);
             }
             Step::Markers(markers) => {
@@ -1715,8 +1810,8 @@ impl EditorWindow {
         self.control().seek(start);
     }
 
-    /// Adds Visor recordings (folders) and video files, to play just before
-    /// source time `place` does (wherever that moment is once they're in),
+    /// Adds Visor recordings (folders), video files and images, to play
+    /// just before source time `place` does (wherever that moment is once they're in),
     /// or last: they're copied in the background, then added as one step
     /// to undo. `reply`
     /// hears where each landed in source time, or why none was added.
@@ -1931,8 +2026,11 @@ impl EditorWindow {
                 .pick_folders()
         } else {
             dialog
-                .set_title("Choose video files")
-                .add_filter("Videos", &visor_media::import::picker_extensions())
+                .set_title("Choose videos or images")
+                .add_filter(
+                    "Videos and images",
+                    &visor_media::import::addable_extensions(),
+                )
                 .pick_files()
         };
         if let Some(paths) = picked {
@@ -1952,8 +2050,18 @@ impl EditorWindow {
         self.ui.set_sel_start(-1.0);
         self.ui.set_sel_end(-1.0);
         self.control().set_edit(edit);
+        self.show_blurs_as_saved();
         self.save();
         self.refresh_edit_ui();
+    }
+
+    /// Shows the project's blurs in the preview: they may have changed with
+    /// the edit, or gone on over an image whose edge was being dragged.
+    fn show_blurs_as_saved(&self) {
+        let project = self.project.borrow();
+        if !project.stills().is_empty() {
+            self.control().set_blurs(project.blurs.clone());
+        }
     }
 
     fn save(&self) {
@@ -1970,15 +2078,21 @@ impl EditorWindow {
         let edit = &project.edit;
         // The timeline shows the whole recording, clip after clip, each
         // with what was removed next to it.
-        let layout = Layout::new(edit, project.duration_us);
+        let layout = Layout::of(&project);
         let d = layout.duration().max(1) as f64;
+        let stills = project.stills();
+        let still_index = |t: Micros| {
+            let i = stills.iter().position(|s| (s.0..s.1).contains(&t));
+            i.map_or(-1, |i| i as i32)
+        };
+        self.ui.set_image_step((IMAGE_STEP as f64 / d) as f32);
         let pos = |t: Micros| (layout.display(t) as f64 / d) as f32;
         let frac = |t: Micros| (t as f64 / d) as f32;
-        // The recording's pictures and sound wave are drawn as wide as all
+        // The footage's pictures and sound wave are drawn as wide as all
         // of it would be at a clip's speed, for the clip to show its part.
-        let recorded = project.duration_us.max(1) as f64;
-        let of_recording = |t: Micros| (t as f64 / recorded) as f32;
-        let width_at = |speed: Speed| (recorded / speed.value() / d) as f32;
+        let footage = project.footage_len().max(1) as f64;
+        let of_footage = |t: Micros| (project.footage_time(t) as f64 / footage) as f32;
+        let width_at = |speed: Speed| (footage / speed.value() / d) as f32;
         let clips: Vec<Clip> = (0..edit.ranges().len())
             .filter_map(|i| {
                 let (a, b) = layout.clip_span(i)?;
@@ -1988,12 +2102,13 @@ impl EditorWindow {
                     end: frac(b),
                     block_start: frac(ba),
                     block_end: frac(bb),
-                    src_start: of_recording(edit.ranges()[i].0),
+                    src_start: of_footage(edit.ranges()[i].0),
                     content_width: width_at(edit.clip_speed(i)),
                     speed: match edit.clip_speed(i) {
                         Speed::NORMAL => "".into(),
                         speed => speed_name(speed.value()).into(),
                     },
+                    still: still_index(edit.ranges()[i].0),
                     // As long as it lasts in the video, after speed.
                     label: util::clock_tenths(((b - a) as f64 / project.speed()).round() as Micros)
                         .into(),
@@ -2010,8 +2125,9 @@ impl EditorWindow {
                 Gone {
                     start: frac(s.at),
                     end: frac(s.end()),
-                    src_start: of_recording(s.range.0),
+                    src_start: of_footage(s.range.0),
                     content_width: width_at(s.speed),
+                    still: still_index(s.range.0),
                     clip: s.clip as i32,
                     label: format!("{} deleted", util::clock_tenths(len)).into(),
                 }
@@ -2100,8 +2216,7 @@ impl EditorWindow {
         }
         self.ui.set_can_undo(!self.undo.borrow().is_empty());
         self.ui.set_can_redo(!self.redo.borrow().is_empty());
-        self.ui
-            .set_edited(project.edit != EditList::full(project.duration_us));
+        self.ui.set_edited(project.is_cut());
         let kept = project.edit.duration();
         let speed_label = if (project.speed() - 1.0).abs() < 1e-6 {
             format!("Normal speed, {}", util::clock(kept))
@@ -2135,13 +2250,13 @@ impl EditorWindow {
     fn kept_label(&self) -> String {
         let p = self.project.borrow();
         let kept = p.edit.kept();
-        let mut label = if kept == p.duration_us {
+        let mut label = if kept == p.recorded_len() {
             format!("Full recording, {}", util::clock(kept))
         } else {
             format!(
                 "Keeping {} of {}",
                 util::clock(kept),
-                util::clock(p.duration_us)
+                util::clock(p.recorded_len())
             )
         };
         let clips = p.edit.ranges().len();
@@ -2201,14 +2316,16 @@ impl EditorWindow {
 
     fn load_previews(&self) {
         let project = self.project.borrow();
-        let duration = project.duration_us;
+        // Of what was recorded; images show their own picture.
+        let duration = project.footage_len();
         let screen = project
             .has_track(TrackKind::Screen)
-            .then(|| project.parts(TrackKind::Screen));
+            .then(|| project.footage_parts(TrackKind::Screen));
+        self.load_image_previews(&project);
         let audio: Vec<_> = [TrackKind::Mic, TrackKind::System, TrackKind::Voice]
             .into_iter()
             .filter(|&k| project.has_track(k))
-            .map(|k| project.parts(k))
+            .map(|k| project.footage_parts(k))
             .collect();
         let dir = self.dir.clone();
         // Separate threads: thumbnails come from the screen track alone and
@@ -2230,14 +2347,7 @@ impl EditorWindow {
             std::thread::spawn(move || {
                 match visor_media::preview::thumbnails(&dir, &screen, duration, THUMBNAILS, 64) {
                     Ok(thumbs) => {
-                        let thumbs: Vec<_> = thumbs
-                            .into_iter()
-                            .map(|(_, f)| {
-                                slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-                                    &f.rgba, f.width, f.height,
-                                )
-                            })
-                            .collect();
+                        let thumbs: Vec<_> = thumbs.iter().map(|(_, f)| thumb_pixels(f)).collect();
                         let _ = weak.upgrade_in_event_loop(move |ui| {
                             let n = thumbs.len().max(1) as f32;
                             let model: Vec<Thumb> = thumbs
@@ -2256,6 +2366,29 @@ impl EditorWindow {
                 }
             });
         }
+    }
+
+    /// Loads the pictures that images' clips show on the timeline.
+    fn load_image_previews(&self, project: &Project) {
+        let times: Vec<Micros> = project.stills().iter().map(|s| s.0).collect();
+        if times.is_empty() {
+            return self.ui.set_still_thumbs(ModelRc::default());
+        }
+        let parts = project.parts(TrackKind::Screen);
+        let (dir, weak) = (self.dir.clone(), self.ui.as_weak());
+        std::thread::spawn(move || {
+            match visor_media::preview::thumbnails_at(&dir, &parts, &times, 64) {
+                Ok(thumbs) => {
+                    let pixels: Vec<_> = thumbs.iter().map(|(_, f)| thumb_pixels(f)).collect();
+                    let _ = weak.upgrade_in_event_loop(move |ui| {
+                        let images: Vec<slint::Image> =
+                            pixels.into_iter().map(slint::Image::from_rgba8).collect();
+                        ui.set_still_thumbs(ModelRc::new(VecModel::from(images)));
+                    });
+                }
+                Err(e) => tracing::warn!("images' thumbnails failed: {e:#}"),
+            }
+        });
     }
 
     fn start_export(&self) {
@@ -2527,7 +2660,7 @@ impl EditorWindow {
     /// The timeline's lane of voiceovers.
     fn show_voice_bars(&self) {
         let p = self.project.borrow();
-        let d = Layout::new(&p.edit, p.duration_us).duration().max(1);
+        let d = Layout::of(&p).duration().max(1);
         let frac = |t: Micros| (t as f64 / d as f64) as f32;
         let bars = voice_bars(&p);
         let rows = bars.iter().map(|b| b.row + 1).max().unwrap_or(1);
@@ -2559,7 +2692,7 @@ impl EditorWindow {
     fn show_voiceovers(&self) {
         let rows: Vec<crate::VoiceoverRow> = {
             let p = self.project.borrow();
-            let layout = Layout::new(&p.edit, p.duration_us);
+            let layout = Layout::of(&p);
             p.voiceovers
                 .iter()
                 .map(|v| crate::VoiceoverRow {
@@ -3186,7 +3319,7 @@ const VOICE_ROWS: usize = 3;
 /// for each stretch of a clip it plays over without a break. Each belongs to
 /// one clip, as clips move apart.
 fn voice_bars(project: &Project) -> Vec<VoiceBar> {
-    let layout = Layout::new(&project.edit, project.duration_us);
+    let layout = Layout::of(project);
     let mut bars: Vec<VoiceBar> = Vec::new();
     for (i, v) in project.voiceovers.iter().enumerate() {
         let first = bars.len();
@@ -3352,16 +3485,18 @@ fn blur_label(project: &Project, blur: &Blur) -> String {
     }
 }
 
-/// Brings back the `index`th dimmed part on the timeline, in the order the
-/// timeline shows them (`refresh_edit_ui` lists them that way).
-fn bring_back_shown(edit: &mut EditList, duration: Micros, index: usize) -> bool {
-    let range = Layout::new(edit, duration)
-        .segments()
-        .iter()
-        .filter(|s| !s.kept)
-        .nth(index)
-        .map(|s| s.range);
-    range.is_some_and(|r| edit.bring_back(duration, r))
+/// The edit with the `index`th dimmed part on the timeline back, in the
+/// order the timeline shows them (`refresh_edit_ui` lists them that way).
+fn bring_back_shown(project: &Project, index: usize) -> Option<EditList> {
+    let layout = Layout::of(project);
+    let gone = layout.segments().iter().filter(|s| !s.kept).nth(index)?;
+    project.bring_back(gone.range)
+}
+
+fn thumb_pixels(
+    f: &visor_media::player::PreviewFrame,
+) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
+    slint::SharedPixelBuffer::clone_from_slice(&f.rgba, f.width, f.height)
 }
 
 /// Times to mark on the ruler of a video `duration` long: every second, or
@@ -3401,6 +3536,13 @@ fn selected_clip(layout: &Layout, selection: Option<(Micros, Micros)>) -> Option
 /// "2×", "1.25×".
 fn speed_name(speed: f64) -> String {
     format!("{}×", (speed * 100.0).round() / 100.0)
+}
+
+/// Whether `a` and `b` are less than a frame apart. Times are rounded to
+/// the microsecond, so two frames next to each other can measure a hair
+/// less than one apart: they aren't.
+fn under_a_frame(a: Micros, b: Micros, fps: f64) -> bool {
+    a.abs_diff(b) as f64 * fps / 1_000_000.0 < 0.99
 }
 
 /// The source time clip `index`'s start (or `end`) goes to when dragged to
@@ -3492,6 +3634,64 @@ mod tests {
             panic!()
         };
         assert_eq!(m.iter().map(|m| m.at_us).collect::<Vec<_>>(), [19, 20]);
+    }
+
+    #[test]
+    fn an_images_blur_goes_on_in_the_same_step_as_its_edge() {
+        let mut p = with_image();
+        let still = p.stills()[0];
+        let shown = p.edit.ranges().iter().position(|r| r.0 >= still.0).unwrap();
+        let clip = p.edit.ranges()[shown];
+        p.blurs = vec![Blur {
+            start_us: clip.0,
+            end_us: clip.1,
+            x: 0.0,
+            y: 0.0,
+            width: 0.5,
+            height: 0.5,
+        }];
+        let start = p.clone();
+        // Held down: shorter by a frame, then longer, twice.
+        let mut steps = Vec::new();
+        for by in [-1i64, 5, 9] {
+            let to = clip.1.saturating_add_signed(by * 100_000);
+            let after = p.with_clip_edge_moved(shown, true, to).unwrap();
+            let blurs = p.carried_blurs(&after);
+            steps.push(edit_step(&p, &blurs));
+            if steps.len() > 1 {
+                merge_edit_steps(&mut steps);
+            }
+            p.blurs = blurs;
+            p.edit = after;
+            assert_eq!(steps.len(), 1);
+            assert!(p.blurs[0].end_us >= to);
+        }
+        // One step back to how both were.
+        let Step::EditAndBlurs(edit, blurs) = &steps[0] else {
+            panic!()
+        };
+        assert_eq!(*edit, start.edit);
+        assert_eq!(*blurs, start.blurs);
+
+        // Something added later goes in and out of both.
+        let mut part = with_image();
+        let part = part.take_addition(still.0);
+        let mut steps = vec![Step::EditAndBlurs(start.edit.clone(), start.blurs.clone())];
+        let were = add_to_steps(&mut steps, p.duration_us, &part, None);
+        let Step::EditAndBlurs(edit, _) = &steps[0] else {
+            panic!()
+        };
+        assert_eq!(edit.ranges().len(), start.edit.ranges().len() + 1);
+        strip_from_steps(&mut steps, p.duration_us, were);
+        let Step::EditAndBlurs(edit, blurs) = &steps[0] else {
+            panic!()
+        };
+        assert_eq!((edit, blurs), (&start.edit, &start.blurs));
+
+        // Not merged into a step that isn't an edit's.
+        let mut steps = vec![Step::Markers(Vec::new()), Step::Edit(start.edit)];
+        merge_edit_steps(&mut steps);
+        assert_eq!(steps.len(), 2);
     }
 
     #[test]
@@ -3680,20 +3880,91 @@ mod tests {
 
     #[test]
     fn bring_back_restores_the_dimmed_part_shown_there() {
-        let mut edit = EditList::full(100);
-        edit.cut(0, 10);
-        edit.split(50);
-        edit.cut(60, 70);
-        edit.cut(90, 100);
-        edit.move_clip(0, 3);
+        let mut p = Project::new("Demo", "", 100);
+        p.edit.cut(0, 10);
+        p.edit.split(50);
+        p.edit.cut(60, 70);
+        p.edit.cut(90, 100);
+        p.edit.move_clip(0, 3);
         // On the timeline: [50, 60) dimmed [60, 70), [70, 90) dimmed
         // [90, 100), dimmed [0, 10) [10, 50).
-        assert!(bring_back_shown(&mut edit, 100, 0));
-        assert_eq!(edit.ranges(), [Range(50, 70), Range(70, 90), Range(10, 50)]);
-        assert!(bring_back_shown(&mut edit, 100, 1));
+        p.edit = bring_back_shown(&p, 0).unwrap();
+        assert_eq!(
+            p.edit.ranges(),
+            [Range(50, 70), Range(70, 90), Range(10, 50)]
+        );
+        p.edit = bring_back_shown(&p, 1).unwrap();
         // Now dimmed: [90, 100), then [0, 10).
-        assert_eq!(edit.ranges(), [Range(50, 70), Range(70, 90), Range(0, 50)]);
-        assert!(!bring_back_shown(&mut edit, 100, 1));
+        assert_eq!(
+            p.edit.ranges(),
+            [Range(50, 70), Range(70, 90), Range(0, 50)]
+        );
+        assert_eq!(bring_back_shown(&p, 1), None);
+    }
+
+    /// 20 s recorded with an image added at 5 s, over source 20–137 s and
+    /// showing 77–80 s.
+    fn with_image() -> Project {
+        use visor_core::still::{STILL_LEN, still_edit};
+        const S: Micros = 1_000_000;
+        let mut p = Project::new("Demo", "", 20 * S);
+        let addition = Addition {
+            duration_us: STILL_LEN,
+            pieces: vec![visor_core::Take {
+                start_us: 0,
+                duration_us: STILL_LEN,
+                tracks: Default::default(),
+                added: true,
+                still: true,
+            }],
+            edit: still_edit(),
+            markers: Vec::new(),
+            blurs: Vec::new(),
+            voiceovers: Vec::new(),
+            size: None,
+        };
+        p.add_at(addition, Some(5 * S));
+        p
+    }
+
+    #[test]
+    fn an_images_edges_drag_past_the_clips_around_it() {
+        const S: i64 = 1_000_000;
+        let p = with_image();
+        let l = Layout::of(&p);
+        assert_eq!(l.clip_span(1), Some((5_000_000, 8_000_000)));
+        // Out over the clip after it, before it, and off the timeline.
+        assert_eq!(
+            clip_edge_source(&p.edit, &l, 1, true, 12 * S),
+            Some(84_000_000)
+        );
+        assert_eq!(
+            clip_edge_source(&p.edit, &l, 1, true, 50 * S),
+            Some(122_000_000)
+        );
+        assert_eq!(
+            clip_edge_source(&p.edit, &l, 1, false, -10 * S),
+            Some(62_000_000)
+        );
+        // Nothing of it is dimmed, until it's deleted.
+        assert_eq!(bring_back_shown(&p, 0), None);
+        let mut gone = p.clone();
+        gone.edit.cut(70_000_000, 90_000_000);
+        let back = bring_back_shown(&gone, 0).unwrap();
+        assert!(back.ranges().contains(&Range(77_000_000, 80_000_000)));
+        assert_eq!(back.duration(), p.edit.duration());
+    }
+
+    #[test]
+    fn voiceovers_show_over_images() {
+        let mut p = with_image();
+        p.voiceovers = vec![voiceover(
+            &[(4_000_000, 5_000_000), (77_000_000, 79_000_000)],
+            true,
+            false,
+        )];
+        let bars: Vec<_> = voice_bars(&p).iter().map(|b| (b.start, b.end)).collect();
+        assert_eq!(bars, [(4_000_000, 5_000_000), (5_000_000, 7_000_000)]);
     }
 
     #[test]
@@ -3791,6 +4062,18 @@ mod tests {
         assert_eq!(clip_edge_source(&edit, &l, 1, false, 55), Some(5));
         assert_eq!(clip_edge_source(&edit, &l, 1, false, -50), Some(0));
         assert_eq!(clip_edge_source(&edit, &l, 2, false, 0), None);
+    }
+
+    #[test]
+    fn frames_next_to_each_other_are_a_whole_frame_apart() {
+        for fps in [24.0, 29.97, 30.0, 59.94, 60.0] {
+            let at = |n: u32| (f64::from(n) * 1_000_000.0 / fps).round() as Micros;
+            for n in 0..200 {
+                assert!(!under_a_frame(at(n), at(n + 1), fps), "{fps}, {n}");
+                assert!(!under_a_frame(at(n + 1), at(n), fps), "{fps}, {n}");
+            }
+            assert!(under_a_frame(0, at(1) * 9 / 10, fps));
+        }
     }
 
     #[test]

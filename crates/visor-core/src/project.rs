@@ -82,6 +82,10 @@ pub struct Take {
     /// onto this one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub added: bool,
+    /// An image: the same picture throughout, of which clips show a part
+    /// (see [`crate::still`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub still: bool,
 }
 
 /// Voice and/or camera recorded over the video afterwards, while it played.
@@ -636,6 +640,7 @@ impl Project {
             duration_us: 0,
             tracks,
             added: false,
+            still: false,
         });
         self.takes.len() + 1
     }
@@ -1412,6 +1417,7 @@ mod tests {
                 ..Tracks::default()
             },
             added: false,
+            still: false,
         });
         let part = |start, end, file: Option<&str>| Part {
             start,
@@ -1442,6 +1448,7 @@ mod tests {
             duration_us: 0,
             tracks: Tracks::default(),
             added: false,
+            still: false,
         });
         assert_eq!(p.parts(TrackKind::Screen).len(), 2);
 
@@ -1723,6 +1730,7 @@ mod tests {
                 ..Tracks::default()
             },
             added: false,
+            still: false,
         };
         let added = Addition {
             duration_us: 10,
