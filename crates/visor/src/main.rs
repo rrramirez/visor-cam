@@ -17,6 +17,8 @@
 mod app;
 mod cli;
 mod editor;
+#[cfg(test)]
+mod editor_keys_tests;
 mod instance;
 mod library;
 mod mcp;

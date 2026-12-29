@@ -68,7 +68,7 @@ matched (a typo, or the file isn't saved). Filters are libtest substrings of the
 | Capture timing and geometry (`visor-capture`) | `capture_math.rs`, `host_clock.rs`: keep the maths pure so it's testable without a device |
 | Recorder state machine (`visor-recorder`) | unit tests in `lib.rs` |
 | Agent tools (`crates/visor/src/mcp.rs`, `app/agent.rs`), CLI, settings | unit tests in those modules |
-| Slint UI (`crates/visor/ui`, `editor.rs`) | no render harness. Move the logic into a plain function or into `visor-core`/`visor-media` and test it there. Check the screen itself live (see the `feature` skill's verification step) |
+| Slint UI (`crates/visor/ui`, `editor.rs`) | no render harness; keys can be pressed in the window without a screen, as `editor_keys_tests.rs` does. Move the logic into a plain function or into `visor-core`/`visor-media` and test it there. Check the screen itself live (see the `feature` skill's verification step) |
 
 House style: test names are sentences about behaviour in snake_case
 (`clips_split_move_and_play_in_their_order`), not `test_split_1`. Build the values directly. No
