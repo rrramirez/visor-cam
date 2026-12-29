@@ -52,8 +52,10 @@ recording, deletion or *Clip sound* change is one `Step::Voiceovers`.
 each clip in the order it plays, with what was deleted next to it (dimmed)
 where it would come back. Every source time has one place on it, so a
 position (a fraction of the timeline's length, `Layout::duration`) maps one to one to a source
-time (`timeline_pos`, `source_at`, `display_at`), and nothing shifts when a
-part is deleted or brought back. Each clip is a `Clip` row: where it plays,
+time (`timeline_pos`, `source_at`, `display_at`). Nothing shifts when a part is
+deleted or brought back next to a clip of the same speed. Next to one of another
+speed (a 2× clip deleted whole, beside a clip at 1×), the part is drawn at that
+clip's speed, so its width changes and what's after it moves. Each clip is a `Clip` row: where it plays,
 its block (with what was deleted next to it, which moves with it), and where
 its part of the recording starts. The thumbnails and waveform are made once
 for the whole recording; each clip and dimmed part draws them shifted so its

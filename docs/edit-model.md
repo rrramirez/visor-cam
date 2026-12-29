@@ -39,8 +39,10 @@ brought back, and both parts have it when it's cut in two. New footage goes in
 at 1×; an added recording's clips keep theirs. `Speed` counts quarter steps, so
 times convert in whole-number maths: `played` (how long a stretch plays,
 rounded up), `out` (source offset → output offset, rounded down) and `source`
-(back, rounded up). A time taken from output to source and back is the same
-time. The whole video's speed is set in the same steps, but a project saved
+(back, rounded up). A time taken to the side with more microseconds and back is
+the same time: from output to source and back for a clip at 1× or faster. The
+other way round (from output, for a slower clip) it's the same to within a
+microsecond. The whole video's speed is set in the same steps, but a project saved
 with another value keeps it until it's changed.
 
 **Operations.** In source time: `cut`, `trim`, and the agent variants

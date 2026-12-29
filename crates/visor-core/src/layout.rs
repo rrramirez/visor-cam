@@ -6,8 +6,10 @@
 //! at its speed, as it would come back. Every moment of the recording has
 //! exactly one place on it, so a position on the timeline ("display time",
 //! 0 to [`Layout::duration`]) and a source time map one to one (to the
-//! microsecond or two a sped-up clip rounds by), and nothing on it moves
-//! when a stretch is removed or brought back.
+//! microsecond or two a sped-up clip rounds by). Nothing on it moves when a
+//! stretch is removed or brought back next to a clip that plays at the speed
+//! it was drawn at; next to one at another speed (its own clip removed
+//! whole, say), it's drawn at that speed, and what's after it moves.
 
 use crate::Micros;
 use crate::edit::{EditList, Range, Speed};
