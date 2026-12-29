@@ -2797,7 +2797,7 @@ impl EditorWindow {
         self.ui.set_voice_bars(ModelRc::new(VecModel::from(bars)));
     }
 
-    /// The Voiceovers section's rows.
+    /// The *Voice* tab's rows.
     fn show_voiceovers(&self) {
         let rows: Vec<crate::VoiceoverRow> = {
             let p = self.project.borrow();

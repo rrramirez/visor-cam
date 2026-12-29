@@ -68,7 +68,7 @@ export struct Tick {
     label: string,
 }
 
-// A voiceover in the sidebar's list.
+// A voiceover in the Voice tab's list.
 export struct VoiceoverRow {
     label: string,
     // Where it first plays on the timeline (a fraction), to jump there; -1
@@ -1039,6 +1039,7 @@ export component Editor inherits Window {
                 }
                 // Exporting, or adding videos: how far it is.
                 if root.exporting || root.adding: HorizontalLayout {
+                    horizontal-stretch: 0;
                     spacing: 10px;
                     VerticalLayout {
                         alignment: center;
@@ -1053,14 +1054,17 @@ export component Editor inherits Window {
                         if root.exporting: ProgressIndicator { progress: root.export-progress; }
                     }
                     if root.exporting: VerticalLayout {
+                        horizontal-stretch: 0;
                         alignment: center;
                         PillButton { text: "Cancel"; clicked => { root.cancel-export(); keys.focus(); } }
                     }
                 }
                 if !root.exporting: VerticalLayout {
+                    horizontal-stretch: 0;
                     alignment: center;
                     PillButton {
                         primary: true;
+                        horizontal-stretch: 0;
                         text: "Export…";
                         icon: Icons.export;
                         enabled: !root.adding;
@@ -1932,7 +1936,12 @@ export component Editor inherits Window {
                 width: 64px;
                 background: Theme.surface;
                 Rectangle { x: 0; width: 1px; background: Theme.border; }
+                // Placed by hand, so that its height doesn't limit the window's.
                 Flickable {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
                     content-height: rail.preferred-height;
                     rail := VerticalLayout {
                         padding: 4px;

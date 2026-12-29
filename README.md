@@ -38,9 +38,11 @@ Electron) and FFmpeg. See [DESIGN.md](DESIGN.md) for the architecture.
    adds a marker too: mark each step as you go, and name them later.
 5. Stopping opens the editor, ready for you to name the recording: type a
    name and press Enter to get back to editing. Exports are named after it,
-   and you can rename it any time in the sidebar's **Name** field. When the
+   and you can rename it any time by clicking its name at the top left. When the
    editor closes, the recording's folder is renamed to match.
-   In the editor:
+   In the editor, the icons on the right each show one tool beside the video:
+   *Clips*, *Voice*, *Transcript*, *Markers*, *Blur*, *Camera* and *Cover*.
+   Drag the panel's edge to make it wider:
    - **Space** play/pause, **← →** step a frame (**⇧** for 10), click the
      ruler above the clips to seek, drag along it to select. The timeline
      shows the clips in the order they play, each with what was deleted next
@@ -54,13 +56,13 @@ Electron) and FFmpeg. See [DESIGN.md](DESIGN.md) for the architecture.
    - **Bring back what you deleted**: hover a dimmed part and click *Bring
      back* to put just that part back, without undoing what you did since. A
      dimmed part moves with the clip it was deleted from.
-   - **Markers**: *Add marker* (**M**) marks the playhead. Name each one in
-     the sidebar, click its time to jump there, or delete it.
+   - **Markers**: *Add marker* (**M**) marks the playhead. Name each one
+     under *Markers*, click its time to jump there, or delete it.
    - **Blur**: *Blur an area* (**B**) hides part of the screen, like a
      password or an email address. To blur only part of the video, select
      that part on the timeline first; otherwise it covers the whole video.
      Drag its box on the video to place it and its corners to resize it.
-     Click a blur in the sidebar to show its box again, and its edges on
+     Click a blur in the list to show its box again, and its edges on
      the timeline: drag one to change when it starts or ends, with the
      preview showing the first or last frame it blurs, or click one and
      press **← →** to move it a frame at a time (**⇧** for 10). With part
@@ -93,7 +95,7 @@ Electron) and FFmpeg. See [DESIGN.md](DESIGN.md) for the architecture.
      voiceover's *Clip sound* level (25% to start) under it, and your camera
      shows in the bubble there. A voiceover moves with the clips it covers;
      a lane under the clips shows where each plays (click one to go there),
-     and the Voiceovers section lists them to jump to or delete.
+     and *Voice* lists them to jump to or delete.
    - **Transcript**: *Transcribe* writes down what's said, on this computer:
      your microphone, the computer's sound, added videos and voiceovers. The
      first time, Visor asks before it downloads a speech model (191 MB; a more
@@ -108,22 +110,22 @@ Electron) and FFmpeg. See [DESIGN.md](DESIGN.md) for the architecture.
      leaves a moment around what happens, and ignores a spinner or a clock
      ticking on screen. A clip's pauses count for as long as they play at
      its speed.
-   - **Speed** (0.5×–2×) speeds up or slows down the whole video, or only the
+   - **Speed** (0.5×–2×, under *Clips*) speeds up or slows down the whole video, or only the
      clip you select, say an install or a long load; a 2× clip in a 1.5×
      video plays at 3×. Speech keeps its pitch, the preview plays at that
      speed, and the timeline shows each clip as long as it plays.
    - Drag, resize, reshape, mirror or hide the camera bubble. It starts where
      it was on screen while recording, mirrored as you saw it.
-   - **Thumbnail**: *Use frame* picks the frame MP4 exports carry as
+   - **Cover**: *Use frame* picks the frame MP4 exports carry as
      their cover (shown by Finder, Explorer and players); *Save image* writes
      it as a full-size JPEG.
-   - **Export** to MP4, WebM (VP9 or AV1) or GIF, at original size, 1080p or
+   - **Export…**, at the top right, asks how, then exports to MP4, WebM (VP9 or AV1) or GIF, at original size, 1080p or
      720p, optionally with *Reduce background noise* and *Even out volume*
      (to -16 LUFS; both apply to the export, not the preview). Files go to the
      recording's `exports/` folder. MP4 and WebM exports have a chapter
-     for each marker, named after it, so players can jump between steps. With
-     a transcript, *Subtitle file (.srt)* saves subtitles beside the MP4 or
-     WebM, with the same name.
+     for each marker, named after it, so players can jump between steps. *Subtitle
+     file (.srt)* saves what's said beside the MP4 or WebM, with the same
+     name; if it isn't transcribed yet, Visor does that first.
 
 Recordings are saved to `~/Movies/Visor/<date time> Recording/` (configurable
 in Preferences) as separate tracks plus `project.json`, so edits are

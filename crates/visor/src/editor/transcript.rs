@@ -1,4 +1,4 @@
-//! The editor's *Transcript* section: what's said in the video as lines to
+//! The editor's *Transcript* tab: what's said in the video as lines to
 //! read, go to, correct and cut by.
 
 use std::collections::BTreeSet;

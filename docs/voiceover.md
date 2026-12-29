@@ -82,7 +82,7 @@ turns the recording into a voiceover over what played (`voiceover_over`) and add
 slider; the playhead stays where it was (`reload_keeping_place`). Afterwards the player
 gets back its speed and sound (`end_voiceover_playback`). A voiceover shorter than half a
 second (`MIN_VOICEOVER`) isn't kept, and its files are deleted.
-The Voiceovers section lists them, numbered in the order they were recorded
+The *Voice* tab lists them, numbered in the order they were recorded
 (`voiceover_label`: "0:00–0:04 · Voice and camera", from the earliest to the latest moment
 what's left of it plays, `voiceover_plays`; "Deleted with its clips" once none is left).
 
@@ -93,7 +93,7 @@ voiceovers overlap, a later one goes on the next row, up to `VOICE_ROWS`, and th
 one's bar is dimmed where nothing of it plays (`covered`). Voice and camera count apart, as in
 `Project::parts`: under a later camera, an earlier voice still plays. Clicking a bar goes to
 the source time it starts at and highlights the voiceover (`picked-voiceover`) in the lane and
-in the section, which opens and scrolls to it; clicking its row in the section highlights it
+in the *Voice* tab, which is shown and scrolls to it; clicking its row there highlights it
 too. The highlight goes when a voiceover is added or deleted, which may renumber them.
 
 **Agents.** `get_recording` lists `voiceovers` (number, pieces in recorded seconds, voice,
