@@ -71,6 +71,25 @@ source time one to one; `kept_pieces` gives what plays over a stretch of the
 timeline, which the editor deletes (`EditList::delete`) or keeps
 (`EditList::keep_only`).
 
+**Images.** An image is a take flagged `Take::still` (`still.rs`): `STILL_LEN`
+(117 s) of the same picture, of which its clip shows 3 s from the 57th second,
+so that either edge alone can be pulled out to `STILL_MAX` (60 s, over all of
+its clips). The rest was never recorded, so it isn't "removed". `EditList`
+doesn't know about images; `Project` has the versions of its operations that
+do, and everything that shows or changes a recording uses those:
+
+| Instead of | Use | Because |
+|---|---|---|
+| `EditList::removed` | `Project::removed` | leaves out images' unused footage |
+| `EditList::bring_back` | `Project::bring_back` | a deleted image comes back as its own clip, not joined to the one before |
+| `EditList::with_clip_edge_moved` | `Project::with_clip_edge_moved` | an image stops at 60 s in all, and a recorded clip at an image's footage (`edge_bounds`) |
+| `EditList::full` (to restore) | `Project::restored` | images stay as long as they are |
+| `duration_us` (as a length) | `Project::recorded_len` | `duration_us` is where source time ends, unused footage included |
+| `Layout::new` | `Layout::of` | the timeline has no place for unused footage; `display` gives the nearest edge of the image |
+
+An image whose clips are all deleted counts as its first 3 s, removed. What's
+deleted from the middle of one that still shows is simply unused.
+
 **Chapters.** `Project::chapters` starts one at each marker, at its output
 time, sorted by when it plays, so moved clips reorder them.
 
@@ -79,6 +98,8 @@ time, sorted by when it plays, so moved clips reorder them.
 - Clips are non-empty and don't overlap in source time, in any order
   (`EditList::is_valid`, checked when `project.json` is loaded). Overlap would
   make `to_output` ambiguous: a marker or blur would belong to two places.
+- A clip is all inside one image's footage or all outside any: nothing joins
+  the two.
 - Only the clip list holds the order. Anything that needs "the first kept
   frame" means the first clip (`ranges().first()`); anything that needs "the
   next kept time after a cut" means the next in the recording (the smallest
@@ -99,6 +120,7 @@ time, sorted by when it plays, so moved clips reorder them.
 ## Tests
 
 Unit tests in `edit.rs` cover split and move, new footage at a place, bringing
-back, clip edges, output-time cuts and trims, and joins on reordered clips.
+back, clip edges, output-time cuts and trims, and joins on reordered clips. Those in
+`still.rs` cover images.
 `visor-media/tests/export.rs` (`moved_clips_export_in_their_order`) checks
 frames and chapters of an export with a moved clip.

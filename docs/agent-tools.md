@@ -32,6 +32,12 @@ which means what it does for `edit_clips` move: just before the clip playing at 
 Without it they go last, whatever the user chose in the editor. A moment that's removed or past
 the end is refused, before anything is recorded or copied.
 
+**Images.** `add_video` takes them too. An image's clip has recorded times like any other,
+with room around it for its edges to be dragged, so they can be past `recorded_seconds`, which
+counts images as long as they show (`Project::recorded_len`); `added` gives the part that shows.
+Its unused footage isn't in `removed`. Agents can shorten an image by removing part of it, but
+not make it longer.
+
 **Reading.** `get_recording` (`recording_json`) gives the whole state: clips in play order,
 removed stretches and the clip each comes back next to (`EditList::removed`), markers, blurs
 (fractions of the frame), the camera bubble, thumbnail, speed, exports and whether the editor

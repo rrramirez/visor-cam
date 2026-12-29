@@ -78,8 +78,8 @@ While a cancelled take is being put back (`more_cancelled`), its recording
 can't be opened, recorded more onto, or edited by agents.
 
 **Added videos.** *Add video…* (the editor's menu, a drop on the editor,
-agents' `add_video`, `visor add`) adds other Visor recordings and video files
-(MP4, MOV, M4V, MKV, WebM) at the end or at a place in it, as takes too.
+agents' `add_video`, `visor add`) adds other Visor recordings, video files
+(MP4, MOV, M4V, MKV, WebM) and images (below) at the end or at a place in it, as takes too.
 `import::prepare` reads each one without changing anything: a recording (a
 folder with `project.json`) becomes one take per piece of it, with its edit,
 markers, blurs and voiceovers (`Addition`); a file is probed (`probe_video`: a video stream
@@ -115,6 +115,19 @@ taken; its camera shows in this recording's bubble.
 `Project::take_addition(at)` takes everything from source time `at` on out
 again, for undo, which also joins the clip that was cut for it (see
 [editor-ui.md](editor-ui.md)).
+
+**Added images.** A PNG, JPEG or WebP becomes a take without sound whose
+screen track is a video of it (`visor-media` `still.rs`), so the readers,
+preview, thumbnails, export and older versions of Visor need nothing special to
+play it. The `image` crate reads it, not FFmpeg, whose packaged builds have no
+decoders for these. `prepare` reads it whole, to refuse a damaged one while
+nothing is added, and lists it in `Prepared::images`; `copy` then draws it
+instead of copying it: upright (EXIF), over black, fitted into the recording's
+frame size (4096 a side at most, as hardware encoders take). The bars are part
+of the picture. The video repeats the picture every second, with a keyframe
+every 10 s and where the clip starts, so seeking is quick and it takes little
+room. How a clip shows part of it is in [edit-model.md](edit-model.md). Images
+can't start a recording: its frame size is its first piece's.
 
 **Starting from videos.** *New from Video…* (menu bar), "or start from a
 video…" (recorder panel), agents' `create_recording` and `visor import`
@@ -194,7 +207,8 @@ track is unreadable.
 `tests/player.rs` (a take exported and played), `tests/recover.rs` (a take cut
 short), `tests/import.rs` (probing, copying, starting a recording from videos,
 a video exported from inside a clip, a recording and a phone's video added and
-exported), `tests/decode.rs` (a file starting late and turned),
+exported), `tests/stills.rs` (images fitted, turned, silent, refused, exported),
+`tests/decode.rs` (a file starting late and turned),
 `visor-recorder` (recording more with a fake screen, at the end and inside a
 clip; discard keeps the original; a still screen), `visor-media`
 `tests/writer.rs` (times after a flush), `visor` `agent.rs` (`saved_choices`) and
