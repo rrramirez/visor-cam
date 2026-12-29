@@ -8,13 +8,12 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use ring::digest;
-use ureq::tls::{RootCerts, TlsConfig};
+use sha2::{Digest, Sha256};
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 /// What transcribes: the larger, the fewer mistakes, and the slower.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -130,14 +129,10 @@ fn download(
     progress: &mut dyn FnMut(f32),
 ) -> anyhow::Result<()> {
     fs::create_dir_all(dir).context("could not make a folder for the speech model")?;
-    // Deprecated for lacking post-quantum key exchange, which a public file
-    // checked by its hash doesn't need; the other provider is a large build.
-    #[allow(deprecated)]
-    let provider = rustls::crypto::ring::default_provider();
     let tls = TlsConfig::builder()
-        // The system's certificates, so it works where Visor's updates do.
+        .provider(TlsProvider::NativeTls)
+        // The system's certificates.
         .root_certs(RootCerts::PlatformVerifier)
-        .unversioned_rustls_crypto_provider(Arc::new(provider))
         .build();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(tls)
@@ -193,7 +188,7 @@ fn fetch_part(
         .write(true)
         .open(part)
         .context(saving)?;
-    let mut hash = digest::Context::new(&digest::SHA256);
+    let mut hash = Sha256::new();
     let mut buf = vec![0; 256 * 1024];
     // What an earlier download got.
     let mut done = 0;
@@ -217,7 +212,7 @@ fn fetch_part(
         if done > 0 && response.status() != 206 {
             out.set_len(0).context(saving)?;
             io::Seek::rewind(&mut out).context(saving)?;
-            hash = digest::Context::new(&digest::SHA256);
+            hash = Sha256::new();
             done = 0;
         }
         let mut body = response.body_mut().as_reader();
@@ -240,11 +235,7 @@ fn fetch_part(
             bail!("the download broke off: the next try goes on from here");
         }
     }
-    let sum: String = hash
-        .finish()
-        .as_ref()
-        .iter()
-        .fold(String::new(), |s, b| s + &format!("{b:02x}"));
+    let sum: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if done != file.size || sum != file.sha256 {
         drop(out);
         let _ = fs::remove_file(part);

@@ -30,6 +30,10 @@ ffmpeg-next = "9.0.0"
 [profile.dev.package.visor-media]
 opt-level = 2
 
+# A downloaded speech model is hundreds of MB to check.
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.release]
 # Smaller app bundle: drop debug info and let LTO drop unused code. Symbol
 # names stay so panic backtraces in the log name functions.

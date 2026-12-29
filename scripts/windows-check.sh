@@ -54,7 +54,20 @@ headers="$kit/mingw/mingw64/include"
 export FFMPEG_DIR="$kit/ffmpeg"
 export BINDGEN_EXTRA_CLANG_ARGS="--target=x86_64-w64-mingw32 -D__SCE__ -isystem $headers"
 export CARGO_TARGET_DIR="$root/target/windows-check"
+# whisper.cpp's C++ can't be built for Windows here; its build script leaves it
+# out when it thinks it's making docs, and nothing is linked anyway.
+export DOCS_RS=1
 cd "$root"
+# Fix up what bindgen makes of MinGW's headers: whisper.cpp's enums are signed
+# on Windows, and newer clangs' headers have a processor type (packed and
+# aligned at once) that Rust has none for.
+build="$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/build"
+cargo check -q -p whisper-rs-sys -p ffmpeg-sys-next --target x86_64-pc-windows-msvc 2>/dev/null || true
+perl -pi -e 's/^(pub type (?:ggml|gguf|whisper)\w+ = ::std::os::raw::)c_uint;/$1c_int;/' \
+    "$build"/whisper-rs-sys-*/out/bindings.rs
+perl -0pi -e 's/#\[repr\(C, packed(?:\(\d+\))?\)\]\n(#\[repr\(align\(64\)\)\]\n(?:#.*\n)*pub struct __tile1024i_str)/#[repr(C)]\n$1/;
+    s/ - 64usize\];(?<=__tile1024i_str, tile\) - 64usize\];)/ - 4usize];/' \
+    "$build"/ffmpeg-sys-next-*/out/bindings.rs
 if [ $# -eq 0 ]; then
     set -- clippy -q --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
 fi
