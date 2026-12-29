@@ -36,6 +36,7 @@ fn editor() -> (Editor, Rc<RefCell<Vec<&'static str>>>) {
         on_undo "undo" ();
         on_redo "redo" ();
         on_title_edited "title" (_t);
+        on_rename_marker "rename" (_i, _t);
         on_cancel_voiceover "cancel voiceover" ();
         on_stop_voiceover "stop voiceover" ();
     }
@@ -111,4 +112,41 @@ fn only_escape_does_anything_while_the_export_message_is_open() {
     press(&ui, " ");
     assert!(!ui.get_export_card());
     assert_eq!(done.take(), ["stop voiceover"]);
+}
+
+#[test]
+fn no_key_takes_the_keyboard_from_the_export_message() {
+    let (ui, done) = editor();
+    for tab in [Key::Tab, Key::Backtab] {
+        ui.set_export_card(true);
+        update_timers_and_animations();
+        let format = ui.get_export_format();
+        // Far enough to go through the whole editor.
+        for _ in 0..40 {
+            press(&ui, tab);
+            press(&ui, "x");
+            press(&ui, Key::DownArrow);
+        }
+        assert_eq!(done.take(), [""; 0]);
+        assert_eq!(ui.get_export_format(), format);
+        press(&ui, Key::Escape);
+        assert!(!ui.get_export_card());
+    }
+
+    // M let go after the message opened: its new marker isn't named then.
+    ui.set_new_marker(0);
+    ui.set_markers(slint::ModelRc::new(slint::VecModel::from(vec![
+        crate::MarkerMark::default(),
+    ])));
+    ui.set_markers_open(true);
+    let window = ui.window();
+    window.dispatch_event(WindowEvent::KeyPressed { text: "m".into() });
+    ui.set_export_card(true);
+    update_timers_and_animations();
+    window.dispatch_event(WindowEvent::KeyReleased { text: "m".into() });
+    update_timers_and_animations();
+    press(&ui, "x");
+    assert_eq!(done.take(), ["marker"]);
+    press(&ui, Key::Escape);
+    assert!(!ui.get_export_card());
 }

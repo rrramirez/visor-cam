@@ -676,8 +676,13 @@ export component Editor inherits Window {
     callback done();
 
     forward-focus: keys;
-    // Out of a name being typed: the message has the keyboard.
-    changed export-card => { if (root.export-card) { keys.focus(); } }
+    // The message has the keyboard: out of a name being typed, or about to be.
+    changed export-card => {
+        if (root.export-card) {
+            root.pending-marker = -1;
+            keys.focus();
+        }
+    }
     keys := FocusScope {
         key-released(event) => {
             if (root.pending-marker >= 0) {
@@ -688,10 +693,10 @@ export component Editor inherits Window {
         }
         key-pressed(event) => {
             // The export's message covers everything else: Esc closes it, and
-            // no other key does anything.
+            // no other key does anything, Tab (out of here) included.
             if (root.export-card) {
-                if (event.text == Key.Escape) { root.export-card = false; return accept; }
-                return reject;
+                if (event.text == Key.Escape) { root.export-card = false; }
+                return accept;
             }
             // Recording a voiceover: Esc throws it away, Space stops it.
             if (root.vo-recording || root.vo-countdown > 0) {
