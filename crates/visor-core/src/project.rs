@@ -221,6 +221,16 @@ pub fn carry_blurs(blurs: &mut Vec<Blur>, recorded_end: Micros, clip: crate::Ran
     blurs.extend(copies);
 }
 
+/// Moves markers at source time `end` or past it to just before it. One can
+/// be at the very end of a recording (marked while paused, then stopped),
+/// where the first moment of what's recorded or added next will be; so it
+/// stays with what it marked, wherever the new piece plays.
+pub fn keep_before(markers: &mut [Marker], end: Micros) {
+    for m in markers.iter_mut().filter(|m| m.at_us >= end) {
+        m.at_us = end.saturating_sub(1);
+    }
+}
+
 /// The file name of a track in take `n` (the recording's first piece being
 /// 1): `screen.mp4` → `screen-2.mp4`.
 pub fn take_file(file: &str, n: usize) -> String {
@@ -248,8 +258,8 @@ pub fn fit_rect(src: (u32, u32), into: (u32, u32)) -> (u32, u32, u32, u32) {
     (((into.0 - fw) / 2) & !1, ((into.1 - fh) / 2) & !1, fw, fh)
 }
 
-/// Another recording, or a video, to add at the end of a project
-/// ([`Project::add`]), in its own source time.
+/// Another recording, or a video, to add to a project
+/// ([`Project::add_at`]), in its own source time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Addition {
     pub duration_us: Micros,
@@ -317,6 +327,12 @@ pub struct Project {
     /// Pieces recorded after it, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub takes: Vec<Take>,
+    /// While a take is being recorded: the source time it plays just before
+    /// once it's done, or last without one. Here until then, so nothing is
+    /// cut for a take that's discarded, and one recovered after a crash
+    /// still goes there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_place_us: Option<Micros>,
     /// What it was recorded from, to record more from the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sources: Option<RecordingConfig>,
@@ -440,6 +456,7 @@ impl Project {
             duration_us,
             tracks: Tracks::default(),
             takes: Vec::new(),
+            take_place_us: None,
             sources: None,
             edit: EditList::full(duration_us),
             camera_overlay: CameraOverlay::default(),
@@ -610,8 +627,10 @@ impl Project {
 
     /// Starts recording a take after what is recorded, into `tracks`;
     /// returns its number (2 for the first take), which names its files
-    /// ([`take_file`]).
+    /// ([`take_file`]). A marker at the very end of what is recorded moves
+    /// back to stay there ([`keep_before`]).
     pub fn begin_take(&mut self, tracks: Tracks) -> usize {
+        keep_before(&mut self.markers, self.duration_us);
         self.takes.push(Take {
             start_us: self.duration_us,
             duration_us: 0,
@@ -622,8 +641,9 @@ impl Project {
     }
 
     /// Ends the take being recorded, `duration` long: the recording grows by
-    /// it, it plays as the last clip, and `markers` (in the take's own time)
-    /// are added. Blurs that lasted to the end go on over it, like the
+    /// it, it plays as a clip at its place (`take_place_us`, cutting the
+    /// clip there) or last, and `markers` (in the take's own time) are
+    /// added. Blurs that lasted to the end go on over it, like the
     /// whole-video blur they usually are. One with nothing recorded is
     /// dropped.
     pub fn finish_take(&mut self, duration: Micros, markers: Vec<Marker>) {
@@ -639,12 +659,16 @@ impl Project {
         let start = take.start_us;
         self.duration_us = start + duration;
         let clip = crate::Range(start, start + duration);
-        self.edit.append(clip);
+        self.edit.insert(clip, self.take_place_us.take());
         carry_blurs(&mut self.blurs, recorded_end, clip);
         self.markers.extend(markers.into_iter().map(|m| Marker {
             at_us: start + m.at_us.min(duration),
             ..m
         }));
+        // One at the very end stays in the take, wherever that plays.
+        for m in self.markers.iter_mut().filter(|m| m.at_us == clip.1) {
+            m.at_us = clip.1 - 1;
+        }
     }
 
     /// Forgets the take being recorded (its files are the caller's). False
@@ -653,32 +677,55 @@ impl Project {
         let recording = self.recording_take().is_some();
         if recording {
             self.takes.pop();
+            self.take_place_us = None;
         }
         recording
     }
 
-    /// Adds another recording or a video after everything: its pieces as
-    /// takes, its clips (in its order) as the last ones, its markers, blurs
-    /// and voiceovers. Blurs here don't go on over it: it's other footage. Returns
-    /// the source time it starts at.
+    /// Adds another recording or a video at the end; see
+    /// [`add_at`](Self::add_at).
     pub fn add(&mut self, addition: Addition) -> Micros {
+        self.add_at(addition, None)
+    }
+
+    /// Adds recordings or videos one after another, playing where
+    /// [`add_at`](Self::add_at) puts one. Returns where each starts.
+    pub fn add_all(
+        &mut self,
+        additions: impl IntoIterator<Item = Addition>,
+        place: Option<Micros>,
+    ) -> Vec<Micros> {
+        // Settled once: with everything after `place` removed, the first
+        // one added would be what plays next, and the second go before it.
+        let place = place.and_then(|t| self.edit.plays_from(t));
+        additions
+            .into_iter()
+            .map(|a| self.add_at(a, place))
+            .collect()
+    }
+
+    /// Adds another recording or a video after everything recorded: its
+    /// pieces as takes, its clips (in its order), which play just before
+    /// source time `place` does (cutting the clip there) or last without
+    /// one, its markers, blurs and voiceovers. Blurs here don't go on over
+    /// it: it's other footage. Returns the source time it starts at.
+    pub fn add_at(&mut self, addition: Addition, place: Option<Micros>) -> Micros {
         let start = self.duration_us;
         // A marker right at the end (as a take's last can be) moves a
         // microsecond back, so it stays this recording's: what's from
         // `start` on is the addition's.
-        for m in self.markers.iter_mut().filter(|m| m.at_us >= start) {
-            m.at_us = start.saturating_sub(1);
-        }
+        keep_before(&mut self.markers, start);
         self.takes.extend(addition.pieces.into_iter().map(|t| Take {
             start_us: start + t.start_us,
             added: true,
             ..t
         }));
         self.duration_us = start + addition.duration_us;
-        self.edit.append_edit(&addition.edit, start);
+        self.edit.insert_edit(&addition.edit, start, place);
         self.markers
             .extend(addition.markers.into_iter().map(|m| Marker {
-                at_us: start + m.at_us,
+                // One at its very end stays in it, wherever it plays.
+                at_us: start + m.at_us.min(addition.duration_us.saturating_sub(1)),
                 ..m
             }));
         self.markers.sort_by_key(|m| m.at_us);
@@ -1486,6 +1533,154 @@ mod tests {
         q.begin_take(Tracks::default());
         q.finish_take(0, Vec::new());
         assert_eq!(q, before);
+    }
+
+    #[test]
+    fn a_take_plays_where_it_was_asked_to() {
+        let mut p = Project::new("Demo", "2026-10-19T18:42:00Z", 20);
+        p.edit.cut(5, 8);
+        p.markers.push(Marker {
+            at_us: 15,
+            text: "After".into(),
+        });
+        p.blurs.push(Blur {
+            start_us: 0,
+            end_us: 20,
+            x: 0.0,
+            y: 0.0,
+            width: 0.5,
+            height: 0.5,
+        });
+        let before = p.clone();
+        p.begin_take(Tracks::default());
+        p.take_place_us = Some(10);
+        // Nothing is cut while it records, and the place is kept on disk
+        // for a crash.
+        assert_eq!(p.edit, before.edit);
+        let json = serde_json::to_string(&p).unwrap();
+        let mut p: Project = serde_json::from_str(&json).unwrap();
+        // Discarded, or nothing recorded: as it was.
+        let mut q = p.clone();
+        assert!(q.drop_take());
+        assert_eq!(q, before);
+        let mut q = p.clone();
+        q.finish_take(0, Vec::new());
+        assert_eq!(q, before);
+
+        p.finish_take(
+            5,
+            vec![Marker {
+                at_us: 5,
+                text: "Its end".into(),
+            }],
+        );
+        assert_eq!(
+            p.edit.ranges(),
+            [Range(0, 5), Range(8, 10), Range(20, 25), Range(10, 20)]
+        );
+        assert_eq!(p.take_place_us, None);
+        assert!(!serde_json::to_string(&p).unwrap().contains("take_place"));
+        // The blur lasting to the end covers it too, as at the end.
+        assert_eq!((p.blurs.len(), p.blurs[0].end_us), (1, 25));
+        // What was marked after the place still is, after the take, and a
+        // marker at the take's very end stays in it.
+        assert_eq!(p.output_time(15), 7 + 5 + 5);
+        assert_eq!(p.output_time(p.markers[1].at_us), 7 + 4);
+    }
+
+    #[test]
+    fn a_marker_at_the_very_end_stays_there_when_a_take_goes_in_before_it() {
+        let marker = |at_us, text: &str| Marker {
+            at_us,
+            text: text.into(),
+        };
+        let mut p = Project::new("Demo", "2026-10-19T18:42:00Z", 20);
+        // Marked while paused, then stopped: right at the end.
+        p.markers = vec![marker(20, "The end")];
+        p.begin_take(Tracks::default());
+        p.take_place_us = Some(10);
+        // Marked as the take starts: the take's.
+        p.markers.push(marker(20, "The take"));
+        p.finish_take(5, Vec::new());
+        assert_eq!(
+            p.edit.ranges(),
+            [Range(0, 10), Range(20, 25), Range(10, 20)]
+        );
+        let plays = |i: usize| p.output_time(p.markers[i].at_us);
+        assert_eq!((plays(0), plays(1)), (24, 10));
+    }
+
+    #[test]
+    fn additions_play_together_where_they_were_asked_to() {
+        let video = |markers| Addition {
+            duration_us: 5,
+            pieces: Vec::new(),
+            edit: EditList::full(5),
+            markers,
+            blurs: Vec::new(),
+            voiceovers: Vec::new(),
+            size: None,
+        };
+        let mut p = Project::new("Demo", "2026-10-19T18:42:00Z", 20);
+        p.edit.cut(5, 8);
+        p.edit.cut(18, 20);
+        p.voiceovers.push(Voiceover {
+            pieces: vec![VoicePiece {
+                start_us: 8,
+                end_us: 18,
+                file_us: 0,
+            }],
+            voice: Some("voice-1.m4a".into()),
+            camera: None,
+            clip_sound: 0.25,
+        });
+        let end = Marker {
+            at_us: 5,
+            text: "Its end".into(),
+        };
+        let add = |place| {
+            let mut p = p.clone();
+            let starts = p.add_all(vec![video(vec![end.clone()]), video(Vec::new())], place);
+            assert_eq!(starts, [20, 25]);
+            assert!(p.validate().is_ok());
+            p
+        };
+        let (one, two) = (Range(20, 25), Range(25, 30));
+        let q = add(Some(10));
+        assert_eq!(
+            q.edit.ranges(),
+            [Range(0, 5), Range(8, 10), one, two, Range(10, 18)]
+        );
+        // A marker at the first one's very end stays in it.
+        assert_eq!(q.output_time(q.markers[0].at_us), 7 + 4);
+        // The voiceover pauses for them, then goes on from where it was.
+        let voice: Vec<_> = q
+            .parts(TrackKind::Voice)
+            .into_iter()
+            .filter(|p| p.file.is_some())
+            .map(|p| (p.start, p.end, p.offset))
+            .collect();
+        assert_eq!(voice, [(8, 18, 0)]);
+        assert_eq!(q.clip_sound_gain(22), 1.0);
+
+        // In a removed part, before what plays next; past what's kept,
+        // last, still in their order.
+        assert_eq!(
+            add(Some(6)).edit.ranges(),
+            [Range(0, 5), one, two, Range(8, 18)]
+        );
+        for place in [None, Some(19)] {
+            assert_eq!(
+                add(place).edit.ranges(),
+                [Range(0, 5), Range(8, 18), one, two]
+            );
+        }
+        // Taken out and put back there in one go: the same.
+        let mut r = q.clone();
+        let part = r.take_addition(20);
+        r.edit = p.edit.clone();
+        r.add_at(part, Some(10));
+        assert_eq!(r, q);
     }
 
     #[test]

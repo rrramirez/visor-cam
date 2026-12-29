@@ -35,7 +35,7 @@ pub struct Removed {
     pub end: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EditList {
     keep: Vec<Range>,
     /// How much of what was removed just before a clip (by the clip's start
@@ -99,20 +99,50 @@ impl EditList {
         &self.keep
     }
 
-    /// Adds `range`, recorded after everything else, as the last clip.
-    pub fn append(&mut self, range: Range) {
+    /// Where playing goes on from source time `t`: `t` itself if it's kept,
+    /// else the kept time after it in the recording. `None` where the video
+    /// ends: nothing recorded after it is kept.
+    pub fn plays_from(&self, t: Micros) -> Option<Micros> {
+        if self.clip_at(t).is_some() {
+            return Some(t);
+        }
+        self.keep.iter().map(|r| r.0).filter(|&s| s > t).min()
+    }
+
+    /// Makes room for new clips just before source time `place` plays
+    /// ([`plays_from`](Self::plays_from) if it's removed), cutting the clip
+    /// it's inside of; last without one. Returns the index they go to.
+    fn make_room(&mut self, place: Option<Micros>) -> usize {
+        let Some(t) = place.and_then(|t| self.plays_from(t)) else {
+            return self.keep.len();
+        };
+        self.split(t);
+        self.clip_at(t).unwrap_or(self.keep.len())
+    }
+
+    /// Adds `range`, recorded after everything else, as a clip that plays
+    /// just before source time `place` does, or last without one.
+    pub fn insert(&mut self, range: Range, place: Option<Micros>) {
         if !range.is_empty() {
-            self.keep.push(range);
+            let i = self.make_room(place);
+            self.keep.insert(i, range);
         }
     }
 
-    /// Adds the clips of `other`, another recording's edit, after
-    /// everything, in its order: that recording put at source time
-    /// `offset`, past every clip here. What it removed comes back where it
-    /// did there, what it trimmed off its start included.
-    pub fn append_edit(&mut self, other: &EditList, offset: Micros) {
-        self.keep
-            .extend(other.keep.iter().map(|r| Range(r.0 + offset, r.1 + offset)));
+    /// Adds the clips of `other`, another recording's edit, in its order,
+    /// just before source time `place` plays or last without one: that
+    /// recording put at source time `offset`, past every clip here. What it
+    /// removed comes back where it did there, what it trimmed off its start
+    /// included.
+    pub fn insert_edit(&mut self, other: &EditList, offset: Micros, place: Option<Micros>) {
+        if other.keep.is_empty() {
+            return;
+        }
+        let i = self.make_room(place);
+        self.keep.splice(
+            i..i,
+            other.keep.iter().map(|r| Range(r.0 + offset, r.1 + offset)),
+        );
         self.lead
             .extend(other.lead.iter().map(|(&t, &l)| (t + offset, l)));
         if let Some(first) = other.keep.iter().map(|r| r.0).min().filter(|&f| f > 0) {
@@ -121,9 +151,9 @@ impl EditList {
     }
 
     /// Takes the clips from source time `at` on off this edit, as an edit
-    /// of their own from `at` ([`append_edit`] puts them back).
+    /// of their own from `at` ([`insert_edit`] puts them back).
     ///
-    /// [`append_edit`]: Self::append_edit
+    /// [`insert_edit`]: Self::insert_edit
     pub fn split_off(&mut self, at: Micros) -> EditList {
         let (off, keep) = self.keep.iter().partition(|r| r.0 >= at);
         self.keep = keep;
@@ -561,6 +591,68 @@ mod tests {
     }
 
     #[test]
+    fn new_footage_goes_in_where_a_moment_plays() {
+        // Plays 12–20, 0–5, 8–12; 5–8 is removed.
+        let mut e = EditList::full(20);
+        e.cut(5, 8);
+        e.split(12);
+        e.move_clip(2, 0);
+        let new = Range(20, 25);
+        let at = |place| {
+            let mut e = e.clone();
+            e.insert(new, place);
+            assert!(e.is_valid(25));
+            e.ranges().to_vec()
+        };
+        let (a, b, c) = (Range(12, 20), Range(0, 5), Range(8, 12));
+        // Inside a clip: it's cut there.
+        assert_eq!(at(Some(3)), [a, Range(0, 3), new, Range(3, 5), c]);
+        // Where a clip starts: between it and the one before, or first.
+        assert_eq!(at(Some(0)), [a, new, b, c]);
+        assert_eq!(at(Some(12)), [new, a, b, c]);
+        // Removed: before what's recorded next, as playing goes on there.
+        assert_eq!(e.plays_from(6), Some(8));
+        assert_eq!(at(Some(6)), [a, b, new, c]);
+        // Nowhere given, or past everything: last.
+        assert_eq!(at(None), [a, b, c, new]);
+        assert_eq!(e.plays_from(20), None);
+        assert_eq!(at(Some(20)), [a, b, c, new]);
+        // Nothing is nothing, and cuts nothing.
+        let mut same = e.clone();
+        same.insert(Range(20, 20), Some(3));
+        assert_eq!(same, e);
+    }
+
+    #[test]
+    fn another_edit_goes_in_whole_and_the_rest_stays_as_it_was() {
+        // The start trimmed to 2: it still comes back at the first part.
+        let mut e = EditList::full(20);
+        e.cut(0, 2);
+        let mut other = EditList::full(10);
+        other.cut(0, 1);
+        other.split(5);
+        other.move_clip(1, 0);
+        e.insert_edit(&other, 20, Some(10));
+        assert_eq!(
+            e.ranges(),
+            [Range(2, 10), Range(25, 30), Range(21, 25), Range(10, 20)]
+        );
+        let removed: Vec<_> = e
+            .removed(30)
+            .iter()
+            .map(|r| (r.range, r.clip, r.end))
+            .collect();
+        assert_eq!(
+            removed,
+            [(Range(0, 2), 0, false), (Range(20, 21), 2, false)]
+        );
+        // An edit that keeps nothing cuts nothing.
+        let same = e.clone();
+        e.insert_edit(&EditList::full(0), 30, Some(5));
+        assert_eq!(e, same);
+    }
+
+    #[test]
     fn an_appended_edit_keeps_its_order_and_what_it_removed() {
         // This one: 0–20, its end trimmed to 15.
         let mut e = EditList::full(20);
@@ -572,7 +664,7 @@ mod tests {
         other.cut(5, 6);
         other.split(8);
         other.move_clip(2, 0);
-        e.append_edit(&other, 20);
+        e.insert_edit(&other, 20, None);
         assert_eq!(
             e.ranges(),
             [Range(0, 15), Range(28, 30), Range(22, 25), Range(26, 28)]
@@ -581,7 +673,7 @@ mod tests {
         let mut back = e.clone();
         let off = back.split_off(20);
         assert_eq!(back.ranges(), [Range(0, 15)]);
-        back.append_edit(&off, 20);
+        back.insert_edit(&off, 20, None);
         assert_eq!(back, e);
         assert!(e.is_valid(30));
         let removed: Vec<_> = e

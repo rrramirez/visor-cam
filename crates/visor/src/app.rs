@@ -96,6 +96,9 @@ pub struct App {
     /// that is being recorded onto (see `record_more`). Its editor is
     /// hidden meanwhile.
     more: RefCell<Option<PathBuf>>,
+    /// Where that take goes in it: just before this source time plays, or
+    /// last. Set whenever `more` is, and only meant while it is.
+    more_place: std::cell::Cell<Option<visor_core::Micros>>,
     /// A cancelled take's recording, until its recorder is discarded and
     /// the project put back (agents may not edit it meanwhile); its editor
     /// comes back then.
@@ -211,6 +214,7 @@ impl App {
             quit_after_start: std::cell::Cell::new(None),
             agent: RefCell::default(),
             more: RefCell::default(),
+            more_place: std::cell::Cell::default(),
             more_cancelled: RefCell::default(),
             copies: RefCell::default(),
             agent_exports: RefCell::default(),
@@ -1365,6 +1369,7 @@ impl App {
             exclude_self: true,
             start_paused: true,
             append,
+            place: self.more_place.get().filter(|_| append),
         };
         let id = self.next_start_id.get();
         self.next_start_id.set(id + 1);
@@ -1825,7 +1830,7 @@ impl App {
             // Its editor comes back with the take, or opens if it wasn't.
             match self.editor_for(&more) {
                 Some(editor) => {
-                    editor.take_added();
+                    editor.take_added(self.more_place.get());
                     platform::activate();
                 }
                 None if result.is_ok() && after != agent::AfterStop::Nothing => {
@@ -1896,8 +1901,9 @@ impl App {
     /// Records more onto the stopped recording in `dir` with what it was
     /// recorded from: straight to the countdown, or to the recorder panel
     /// when some of it is gone (or it never saved that). Its editor is
-    /// hidden meanwhile, and comes back with the take as its last clip.
-    pub fn record_more(&self, dir: PathBuf) {
+    /// hidden meanwhile, and comes back with the take as a clip just before
+    /// source time `place` plays, or last without one.
+    pub fn record_more(&self, dir: PathBuf, place: Option<visor_core::Micros>) {
         let dir = visor_core::project::real_path(&dir).unwrap_or(dir);
         let busy = !matches!(*self.session.borrow(), Session::Idle)
             || self.pending_start.borrow().is_some()
@@ -1906,11 +1912,25 @@ impl App {
             return self.show_hidden_editor(&dir);
         }
         *self.more.borrow_mut() = Some(dir.clone());
+        self.more_place.set(place);
         self.set_panel_error("");
         self.open_panel();
         match self.choose_saved_sources(&dir) {
             Ok(()) => self.record_when_ready(None),
             Err((e, _)) => self.set_panel_error(&e),
+        }
+    }
+
+    /// Remembers whether what's added or recorded more goes in at the
+    /// playhead, and shows it in every open editor.
+    pub fn set_insert_at_playhead(&self, on: bool) {
+        {
+            let mut settings = self.settings.borrow_mut();
+            settings.insert_at_playhead = on;
+            settings.save();
+        }
+        for editor in self.editors.borrow().iter() {
+            editor.show_insert_at_playhead(on);
         }
     }
 

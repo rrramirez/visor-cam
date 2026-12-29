@@ -38,6 +38,17 @@ it), in until the clip is gone. Nothing merges clips, so deleting inside a
 clip leaves a clip on each side. Every operation closes up: clips always play
 back to back.
 
+**New footage.** What's recorded or added later always goes at the end of
+source time, so nothing already recorded moves on it; only its place in the
+clip order is chosen. `insert` (a take) and `insert_edit` (another recording's
+clips) take a *place*: a source time that the new clips play just before,
+cutting the clip it's inside of, or `None` for last. If that moment is removed,
+`plays_from` gives where playing goes on (the next kept time in the recording,
+as the player's `snap_to_kept`), or `None` where the video ends. A place is a
+moment of the recording rather than a clip's index, so it still holds after the
+edit changes, and means the same in any other edit of that recording (each undo
+step's).
+
 **Bringing back.** `removed` lists each stretch taken out with the clip edge
 it would come back at, so it shows on the side of the clip it was taken
 from. What was trimmed off a clip's start (as a selection deleting it does)
@@ -87,7 +98,7 @@ time, sorted by when it plays, so moved clips reorder them.
 
 ## Tests
 
-Unit tests in `edit.rs` cover split and move, bringing back, clip edges, output-time cuts
-and trims, and joins on reordered clips. `visor-media/tests/export.rs`
-(`moved_clips_export_in_their_order`) checks frames and chapters of an export
-with a moved clip.
+Unit tests in `edit.rs` cover split and move, new footage at a place, bringing
+back, clip edges, output-time cuts and trims, and joins on reordered clips.
+`visor-media/tests/export.rs` (`moved_clips_export_in_their_order`) checks
+frames and chapters of an export with a moved clip.

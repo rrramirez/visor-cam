@@ -18,16 +18,25 @@ fn at(us: Micros) -> String {
     format!("{} s", secs(us))
 }
 
+/// Whether agents are told both times as the same one (see [`secs`]).
+fn same_ms(a: Micros, b: Micros) -> bool {
+    a.saturating_add(500) / 1_000 == b.saturating_add(500) / 1_000
+}
+
+/// The clip an agent means by `t`: the one starting there, to the
+/// millisecond agents are told times in (rounded, a start can fall just
+/// before its clip), or the one playing then.
+fn clip_at(edit: &EditList, t: Micros) -> Option<usize> {
+    let starting = edit.ranges().iter().position(|r| same_ms(r.0, t));
+    starting.or_else(|| edit.clip_at(t))
+}
+
 /// The edit with the clip at `t` cut in two there.
 pub fn split(p: &Project, t: Micros) -> Result<EditList, String> {
     let mut edit = p.edit.clone();
-    if p.edit.clip_at(t).is_none() {
-        return Err(format!(
-            "No clip plays at {}: it's removed or past the end.",
-            at(t)
-        ));
-    }
-    if !edit.split(t) {
+    let clip = clip_at(&p.edit, t)
+        .ok_or_else(|| format!("No clip plays at {}: it's removed or past the end.", at(t)))?;
+    if same_ms(p.edit.ranges()[clip].0, t) || !edit.split(t) {
         return Err(format!("{} is already where a clip starts.", at(t)));
     }
     Ok(edit)
@@ -36,15 +45,10 @@ pub fn split(p: &Project, t: Micros) -> Result<EditList, String> {
 /// The edit with the clip at `t` playing just before the clip at `before`,
 /// or last.
 pub fn move_clip(p: &Project, t: Micros, before: Option<Micros>) -> Result<EditList, String> {
-    let from = p
-        .edit
-        .clip_at(t)
-        .ok_or_else(|| format!("No clip plays at {}.", at(t)))?;
+    let from = clip_at(&p.edit, t).ok_or_else(|| format!("No clip plays at {}.", at(t)))?;
     let to = match before {
         None => p.edit.ranges().len(),
-        Some(b) => p
-            .edit
-            .clip_at(b)
+        Some(b) => clip_at(&p.edit, b)
             .ok_or_else(|| format!("No clip plays at {} to move it before.", at(b)))?,
     };
     if to == from {
@@ -56,6 +60,20 @@ pub fn move_clip(p: &Project, t: Micros, before: Option<Micros>) -> Result<EditL
         return Err("It already plays there.".into());
     }
     Ok(edit)
+}
+
+/// Where new clips go to play just before the clip at `before` (as
+/// [`move_clip`] puts one), or last without it: a place as
+/// [`EditList::insert`] takes it.
+pub fn place_before(p: &Project, before: Option<Micros>) -> Result<Option<Micros>, String> {
+    let Some(b) = before else { return Ok(None) };
+    let clip = clip_at(&p.edit, b).ok_or_else(|| {
+        format!(
+            "No clip plays at {} (before_seconds): it's removed or past the end.",
+            at(b)
+        )
+    })?;
+    Ok(Some(p.edit.ranges()[clip].0))
 }
 
 /// The edit with the removed stretch at `t` brought back, next to the clip
@@ -603,6 +621,51 @@ mod tests {
         let e = bring_back_at(&p, 6 * S).unwrap();
         assert_eq!(e.duration(), 20 * S);
         assert!(bring_back_at(&p, 9 * S).is_err());
+    }
+
+    #[test]
+    fn a_clips_start_as_reported_finds_that_clip() {
+        // Reported rounded to the millisecond, here to just before the clip.
+        let start = 8_123_456;
+        let reported = 8_123_000;
+        let mut p = Project::new("Demo", "", 20 * S);
+        assert!(p.edit.split(start));
+        assert_eq!(place_before(&p, Some(reported)), Ok(Some(start)));
+        let moved = move_clip(&p, reported, Some(0)).unwrap();
+        assert_eq!(moved.ranges(), [Range(start, 20 * S), Range(0, start)]);
+        let e = split(&p, reported).unwrap_err();
+        assert!(e.contains("already"), "{e}");
+
+        // Rounded up, the start is told as just after it: no sliver is cut.
+        let mut up = Project::new("Demo", "", 20 * S);
+        assert!(up.edit.split(8_122_600));
+        let e = split(&up, reported).unwrap_err();
+        assert!(e.contains("already"), "{e}");
+        assert_eq!(place_before(&up, Some(reported)), Ok(Some(8_122_600)));
+
+        // Also when what's before it was removed.
+        p.edit = remove_ranges(&p, &[(5 * S, start)], 0).unwrap();
+        assert_eq!(place_before(&p, Some(reported)), Ok(Some(start)));
+        // A moment further before it is still in what was removed.
+        assert!(place_before(&p, Some(reported - 1_000)).is_err());
+    }
+
+    #[test]
+    fn a_place_is_before_the_clip_at_a_moment() {
+        let p = demo();
+        assert_eq!(place_before(&p, None), Ok(None));
+        // Anywhere in the clip means before it, as moving one does.
+        assert_eq!(place_before(&p, Some(8 * S)), Ok(Some(8 * S)));
+        assert_eq!(place_before(&p, Some(10 * S)), Ok(Some(8 * S)));
+        assert_eq!(place_before(&p, Some(15 * S)), Ok(Some(12 * S)));
+        // Removed, or past the end, however far.
+        for bad in [6 * S, 20 * S, Micros::MAX] {
+            assert!(place_before(&p, Some(bad)).unwrap_err().contains("No clip"));
+            assert!(split(&p, bad).unwrap_err().contains("No clip"));
+            assert!(move_clip(&p, bad, None).unwrap_err().contains("No clip"));
+            let e = move_clip(&p, 9 * S, Some(bad)).unwrap_err();
+            assert!(e.contains("No clip"), "{e}");
+        }
     }
 
     #[test]

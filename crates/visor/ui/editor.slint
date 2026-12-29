@@ -156,6 +156,35 @@ component AddMenuRow inherits Rectangle {
     }
 }
 
+// Where what's added or recorded more goes: at the playhead or the end.
+component PlaceChoice inherits HorizontalLayout {
+    in property <bool> at-playhead;
+    callback chosen(bool);
+    height: 26px;
+    spacing: 2px;
+    for option in [{ text: "At the playhead", on: true }, { text: "At the end", on: false }]: Rectangle {
+        property <bool> picked: option.on == root.at-playhead;
+        horizontal-stretch: 1;
+        border-radius: Theme.radius-small;
+        background: picked ? Theme.surface-3 : t.has-hover ? Theme.surface-2 : transparent;
+        accessible-role: radio-button;
+        accessible-label: option.text;
+        accessible-checked: picked;
+        accessible-action-default => { root.chosen(option.on); }
+        Text {
+            text: option.text;
+            color: parent.picked ? Theme.text : Theme.muted;
+            font-size: Theme.font-small;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        t := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.chosen(option.on); }
+        }
+    }
+}
+
 // One edge of a clip or a blur on the timeline: drag it to move it, or
 // click it to pick it for nudging. With `inside`, its grip lies inside what
 // it bounds, so it can be grabbed at either end of the timeline; else
@@ -519,6 +548,10 @@ export component Editor inherits Window {
     in property <bool> adding;
     in property <string> adding-label;
     in property <string> add-error;
+    // Whether what's added or recorded more goes in at the playhead, not
+    // the end.
+    in property <bool> insert-at-playhead;
+    callback insert-place-chosen(bool);
     callback open-add-menu();
     callback add-recent(int);
     callback add-files();
@@ -876,6 +909,12 @@ export component Editor inherits Window {
                                         enabled: !root.exporting && !root.finding-pauses && !root.adding;
                                         clicked => { root.record-more(); keys.focus(); }
                                     }
+                                    PlaceChoice {
+                                        padding-left: 34px;
+                                        padding-bottom: 2px;
+                                        at-playhead: root.insert-at-playhead;
+                                        chosen(on) => { root.insert-place-chosen(on); keys.focus(); }
+                                    }
                                     add-button := SideButton {
                                         text: root.adding ? root.adding-label : "Add video…"; icon: Icons.plus;
                                         enabled: !root.exporting && !root.finding-pauses && !root.adding;
@@ -887,7 +926,9 @@ export component Editor inherits Window {
                                             x: 0;
                                             y: parent.height + 2px;
                                             width: parent.width;
-                                            close-policy: close-on-click;
+                                            // Stays open while choosing where it goes;
+                                            // its items close it.
+                                            close-policy: close-on-click-outside;
                                             Rectangle {
                                                 background: Theme.surface-2;
                                                 border-radius: Theme.radius-small;
@@ -896,6 +937,15 @@ export component Editor inherits Window {
                                                 VerticalLayout {
                                                     padding: 4px;
                                                     spacing: 0;
+                                                    PlaceChoice {
+                                                        padding-bottom: 2px;
+                                                        at-playhead: root.insert-at-playhead;
+                                                        chosen(on) => { root.insert-place-chosen(on); }
+                                                    }
+                                                    Rectangle {
+                                                        height: 1px;
+                                                        background: Theme.surface-3;
+                                                    }
                                                     if root.recent-recordings.length > 0: Text {
                                                         text: "Recent recordings";
                                                         color: Theme.faint;
@@ -906,7 +956,7 @@ export component Editor inherits Window {
                                                     }
                                                     for name[i] in root.recent-recordings: AddMenuRow {
                                                         text: name;
-                                                        clicked => { root.add-recent(i); keys.focus(); }
+                                                        clicked => { root.add-recent(i); keys.focus(); add-menu.close(); }
                                                     }
                                                     if root.recent-recordings.length > 0: Rectangle {
                                                         height: 1px;
@@ -914,11 +964,11 @@ export component Editor inherits Window {
                                                     }
                                                     AddMenuRow {
                                                         text: "Choose video files…";
-                                                        clicked => { root.add-files(); keys.focus(); }
+                                                        clicked => { root.add-files(); keys.focus(); add-menu.close(); }
                                                     }
                                                     AddMenuRow {
                                                         text: "Choose a Visor recording…";
-                                                        clicked => { root.add-recording(); keys.focus(); }
+                                                        clicked => { root.add-recording(); keys.focus(); add-menu.close(); }
                                                     }
                                                 }
                                             }

@@ -51,8 +51,11 @@ pub struct RecorderOptions {
     /// (during a countdown) so recording starts the instant it's resumed.
     pub start_paused: bool,
     /// Record more onto the stopped recording in `dir`, as a take played
-    /// after the rest (`title` is then unused).
+    /// at `place` (`title` is then unused).
     pub append: bool,
+    /// Where a take plays: just before this source time of the recording,
+    /// or after the rest without one.
+    pub place: Option<Micros>,
 }
 
 type ClockRef = Arc<Mutex<MediaClock>>;
@@ -101,6 +104,7 @@ impl Recorder {
             exclude_self,
             start_paused,
             append,
+            place,
         } = opts;
         let original = if append {
             let project = Project::load(&dir)
@@ -193,6 +197,7 @@ impl Recorder {
         project.sources = Some(config.clone());
         if original.is_some() {
             project.begin_take(tracks);
+            project.take_place_us = place;
         } else {
             project.tracks = tracks;
         }
@@ -1000,6 +1005,7 @@ mod tests {
             exclude_self: false,
             start_paused: false,
             append,
+            place: None,
         }
     }
 
@@ -1013,8 +1019,12 @@ mod tests {
         assert_eq!(first.sources, Some(RecordingConfig::display(1)));
         let d1 = first.duration_us;
 
-        // Discarded: only the take goes.
-        let rec = Recorder::start(&FakeScreen((48, 32)), options(&dir, true)).unwrap();
+        // Discarded: only the take goes, and nothing is cut for it.
+        let inside = |place| RecorderOptions {
+            place: Some(place),
+            ..options(&dir, true)
+        };
+        let rec = Recorder::start(&FakeScreen((48, 32)), inside(d1 / 2)).unwrap();
         assert!(Project::load(&dir).unwrap().recording_take().is_some());
         thread::sleep(Duration::from_millis(200));
         rec.discard().unwrap();
@@ -1173,6 +1183,40 @@ mod tests {
             assert!(luma.is_some_and(|l| l.abs_diff(want) < 8), "{luma:?}");
             std::fs::remove_dir_all(&dir).unwrap();
         }
+    }
+
+    #[test]
+    fn records_more_into_the_middle_of_a_recording() {
+        use visor_core::Range;
+        let dir = std::env::temp_dir().join(format!("visor-more-in-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rec = Recorder::start(&FakeScreen((64, 64)), options(&dir, false)).unwrap();
+        thread::sleep(Duration::from_millis(200));
+        let d1 = rec.stop().unwrap().1.duration_us;
+        let rec = Recorder::start(
+            &FakeScreen((64, 64)),
+            RecorderOptions {
+                place: Some(d1 / 2),
+                ..options(&dir, true)
+            },
+        )
+        .unwrap();
+        // For a crash meanwhile: where it goes, with nothing cut yet.
+        let pending = Project::load(&dir).unwrap();
+        assert_eq!(pending.take_place_us, Some(d1 / 2));
+        assert_eq!(pending.edit.ranges(), [Range(0, d1)]);
+        thread::sleep(Duration::from_millis(200));
+        let (_, p) = rec.stop().unwrap();
+        assert_eq!(
+            p.edit.ranges(),
+            [
+                Range(0, d1 / 2),
+                Range(d1, p.duration_us),
+                Range(d1 / 2, d1)
+            ]
+        );
+        assert_eq!(Project::load(&dir).unwrap(), p);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

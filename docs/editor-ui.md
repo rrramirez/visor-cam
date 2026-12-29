@@ -16,17 +16,33 @@ Every change goes through `apply` (edits), `change_markers` or
 **Adding videos.** `add_videos` copies recordings and files in on a thread
 (`import::prepare`, `Prepared::copy`; see [recording.md](recording.md)) while
 the button says *Adding… n%*; `poll_adding` then adds them as one step,
-`Step::Added(at)`, where `at` is the source time they start at. Undoing it
-takes everything from `at` on out (`Project::take_addition`) into
-`Step::TakenOut`, which redo puts back. So that undoing an earlier step
-doesn't take the addition out too, it is put into every step below it
-(`add_to_steps`), and taken out of them again when it's undone
-(`strip_from_steps`). Recording more makes additions permanent: their
-`Added` steps go, and an addition waiting to be redone can't be. Files
-copied in that the recording no longer uses are deleted when the editor
-closes (`remove_unused_added_files`; voiceovers' by
-`App::tidy_voiceovers`, see [voiceover.md](voiceover.md)), and closing cancels a copy. Drops come
-from winit's `DroppedFile`, one event per file, gathered for 100 ms.
+`Step::Added`, which holds the source time they start at (`at`), their place,
+and the edit as it was. Undoing it takes everything from `at` on out
+(`Project::take_addition`) into `Step::TakenOut`, which redo puts back at the
+same place, and sets the edit back to how it was, so a clip cut to make room is
+whole again. So that undoing an earlier step doesn't take the addition out too,
+it is put into every step below it (`add_to_steps`, at the same place, wherever
+that is in each), and taken out of them again when it's undone
+(`strip_from_steps`). Those edits are kept too (`steps_before`) rather than
+worked out: two clips that meet at the place look the same whether the addition
+or the user cut them. Recording more makes additions permanent: their `Added`
+steps go, and an addition waiting to be redone can't be. Files copied in that
+the recording no longer uses are deleted when the editor closes
+(`remove_unused_added_files`; voiceovers' by `App::tidy_voiceovers`, see
+[voiceover.md](voiceover.md)), and closing cancels a copy. Drops come from
+winit's `DroppedFile`, one event per file, gathered for 100 ms.
+
+**Where new clips go.** *At the playhead* or *At the end* (`PlaceChoice`, under
+*Record more* and in the *Add video…* menu) is one saved setting,
+`Settings::insert_at_playhead`, shown in every open editor and used by *Add
+video*, drops and *Record more*; agents say where themselves. `chosen_place`
+reads the playhead when the user picks, drops or starts recording, so playing
+on during a copy doesn't change it. `insert_place` rounds it to a frame, as
+*Cut at playhead* does, takes a clip's edge when it's within half a frame (no
+sliver of a clip is left) and the end when it's within the last 50 ms, where
+playing would start over. The place is a moment of the recording, so edits made
+during the copy keep it where it belongs; if the addition holding that moment
+is undone meanwhile, the new one goes where that one was.
 
 **Voiceovers.** *Record voiceover…*, its panel, countdown and recording, and
 the Voiceovers section are described in [voiceover.md](voiceover.md); each
@@ -109,6 +125,10 @@ space.
 - Later siblings in Slint get pointer events first. The selection handles and
   clip edges come after the clips and dimmed parts, so they win over them; an
   open card raises its part with `z`.
+- The *Add video…* menu stays open while choosing the place
+  (`close-on-click-outside`), so its rows close it themselves, as their last
+  statement: closing drops the menu's elements. File pickers open after that
+  (`choose_files_soon`), as they block.
 - A `TouchArea` loses `has-hover` when another on top of it takes the
   pointer, so a hover card needs its own `TouchArea`, and stays open while
   either is hovered.

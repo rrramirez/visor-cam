@@ -32,6 +32,9 @@ pub struct Settings {
     pub last_camera: Option<String>,
     pub last_mic: Option<String>,
     pub system_audio: bool,
+    /// Whether *Add video*, drops and *Record more* put what's new at the
+    /// editor's playhead, rather than at the end.
+    pub insert_at_playhead: bool,
     /// Editor sidebar sections the user folded ("edit", "camera", "speed",
     /// "thumbnail").
     pub folded_sections: Vec<String>,
@@ -83,6 +86,7 @@ impl Default for Settings {
             last_camera: None,
             last_mic: None,
             system_audio: false,
+            insert_at_playhead: false,
             folded_sections: Vec::new(),
             voiceover: None,
         }
@@ -173,6 +177,8 @@ mod tests {
         assert!(s.shortcuts);
         assert!(!s.agent_control);
         assert!(!s.export_denoise);
+        // What's added goes at the end, as it did before there was a choice.
+        assert!(!s.insert_at_playhead);
         assert!(s.save_dir.ends_with("Visor"));
     }
 

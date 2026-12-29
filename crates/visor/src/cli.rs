@@ -35,6 +35,7 @@ Control the running Visor (turn on agent control in Preferences first):
       --system-audio-app APP  record only this app's sound
       --folder FOLDER         record more onto that stopped recording, at its
                               end, from what it was recorded from
+      --before TIME           with --folder: before the clip at TIME instead
   pause | resume
   mark [TEXT]                 note this moment, shown on the editor's timeline
   stop [--open-editor]        stop and save; prints the recording's folder
@@ -61,9 +62,10 @@ Times are recorded seconds (or M:SS), as marks and status show them:
   voiceover delete N          delete voiceover N (as info lists them)
   export [--format mp4|webm|webm_av1|gif] [--size original|1080p|720p]
          [--reduce-noise on|off] [--even-volume on|off]   waits until it's written
-  add PATH...                 add video files (MP4, MOV, M4V, MKV, WebM) or other
-                              Visor recordings (their folders, with their markers,
-                              blurs and voiceovers) at its end
+  add PATH... [--before TIME]   add video files (MP4, MOV, M4V, MKV, WebM) or
+                              other Visor recordings (their folders, with their
+                              markers, blurs and voiceovers) at its end, or
+                              before the clip at TIME
   frame SECONDS [--out FILE]  save the frame at SECONDS, removed or not, as a JPEG
                               (frame-SECONDS.jpg here by default)
   dead-time [--min SECONDS]   list stretches where the screen is still and
@@ -241,6 +243,7 @@ fn start_args(args: &[String]) -> Result<Value, String> {
             }
             "--name" => command["name"] = value!()?.into(),
             "--folder" => command["folder"] = value!()?.into(),
+            "--before" => command["before_seconds"] = seconds_arg(&value!()?)?.into(),
             "--display" => command["display"] = value!()?.into(),
             "--camera" => command["camera"] = value!()?.into(),
             "--mic" => command["mic"] = value!()?.into(),
@@ -255,6 +258,9 @@ fn start_args(args: &[String]) -> Result<Value, String> {
             "--system-audio-app" => command["system_audio_app"] = value!()?.into(),
             other => return Err(format!("unknown option {other}")),
         }
+    }
+    if command.get("before_seconds").is_some() && command.get("folder").is_none() {
+        return Err("--before goes with --folder, the recording to record more onto".into());
     }
     Ok(command)
 }
@@ -328,6 +334,9 @@ fn add_args(args: &[String]) -> Result<Value, String> {
     while let Some(arg) = args.next() {
         if arg == "--folder" {
             command["folder"] = args.next().ok_or("--folder needs a value")?.as_str().into();
+        } else if arg == "--before" {
+            command["before_seconds"] =
+                seconds_arg(args.next().ok_or("--before needs a value")?)?.into();
         } else {
             paths.push(arg.clone());
         }
@@ -1016,6 +1025,13 @@ mod tests {
             })
         );
         assert!(add_args(&args("--folder /tmp/Demo")).is_err());
+        // Before the clip at a time, as `move` takes it.
+        assert_eq!(
+            add_args(&args("intro.mp4 --before 1:02")).unwrap(),
+            json!({"command": "add_video", "paths": ["intro.mp4"], "before_seconds": 62.0})
+        );
+        assert!(add_args(&args("intro.mp4 --before")).is_err());
+        assert!(add_args(&args("intro.mp4 --before -3")).is_err());
         // Resolved here, as Visor runs in its own directory.
         let command = with_absolute_folder(&add_args(&args("intro.mp4 ~/Movies/a.mov")).unwrap());
         let paths: Vec<&str> = command["paths"]
@@ -1059,5 +1075,10 @@ mod tests {
         let c = start_args(&args("--folder Demo --camera none")).unwrap();
         assert_eq!(c["folder"], "Demo");
         assert!(start_args(&args("--folder")).is_err());
+        let c = start_args(&args("--folder Demo --before 4.5")).unwrap();
+        assert_eq!(c["before_seconds"], 4.5);
+        assert!(start_args(&args("--folder Demo --before soon")).is_err());
+        // Only what's recorded onto a recording has a place in it.
+        assert!(start_args(&args("--screen --before 4")).is_err());
     }
 }

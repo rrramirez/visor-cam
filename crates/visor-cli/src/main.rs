@@ -179,6 +179,7 @@ fn record(backend: &dyn Backend, args: RecordArgs) -> anyhow::Result<()> {
             exclude_self: false,
             start_paused: false,
             append: false,
+            place: None,
         },
     )?;
 
