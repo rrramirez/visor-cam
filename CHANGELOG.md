@@ -8,6 +8,13 @@ is also what the update window shows.
 
 ### New
 - **Record more or add video at the playhead:** choose *At the playhead* under *Record more* or in the *Add video…* menu, and the next piece goes right where the playhead is instead of at the end, cutting the clip there if it's in the middle of one. It works for files you drop on the editor too, and Visor remembers the choice. **⌘Z** after adding a video takes it out and makes the clip whole again; a take you discard leaves nothing cut. Agents can say where as well: `before_seconds` for `add_video` and `start_recording`, or `--before` for `visor add` and `visor start --folder`.
+- **Voiceovers on the timeline:** a lane under the clips shows where each voiceover plays, so you can see what's narrated and what a cut will affect. The bars move with their clips, split around what you delete and come back with it. Where voiceovers overlap, each has its own row, dimmed where a later one plays instead. Click a bar to go to where it starts and find it in the Voiceovers section, where voiceovers are now numbered.
+
+### Improved
+- **Voiceovers come with Add video:** a recording you add to another now brings its voiceovers, voice and camera, over the same moments and at the same *Clip sound*. They're listed after the recording's own, and **⌘Z** takes them out with the rest. Agents' `add_video` and `visor add` bring them too.
+
+### Fixed
+- If Visor quit while adding a long video or recording, files already copied could stay in the recording's folder unused. Opening the recording now removes what such a copy left.
 
 ## 0.10.0
 
@@ -16,6 +23,9 @@ is also what the update window shows.
 - **Voiceover:** narrate a video after the fact. *Record voiceover…* in the editor records your voice, your camera or both while the selection (or, without one, from the playhead to the end) plays without its sound, after a 3-2-1 countdown; Stop when you're done, or Esc to throw it away. The voice plays over the video, whose own sound drops to a quarter under it (adjustable per voiceover with *Clip sound*, down to silent), and your camera shows in the bubble there, instead of any camera recorded with it. A voiceover stays with the moments it was recorded over when you move or delete clips. The Voiceovers section lists them, to jump to or delete, and **⌘Z** undoes them. Agents see them in `get_recording` and can delete one (`edit_voiceovers`, `visor voiceover delete`).
 - **Agents can finish a video:** besides recording and cutting, agents can now read everything about a recording (`get_recording`), split, move and bring back clips, add, rename and delete markers on a stopped recording, blur areas, set the name, speed, thumbnail and camera bubble, remove several stretches in one step, and export (`export_recording`, with your last export choices unless they say otherwise). If the recording is open in the editor, you see each change there and can undo it with **⌘Z**, and an export runs there, where you can cancel it. When an export in the editor is done (yours or an agent's), it says what it was made with (format, size and sound options). The command line has them too: `visor info`, `split`, `move`, `bring-back`, `marker`, `blur`, `set` and `export`.
 - **Recordings window:** all your recordings in one place, newest first, each with its thumbnail, date and length. Open it from the recorder's folder button or *Recordings…* in the menu bar. Double-click one to open it in the editor, click its name to rename it, show it in Finder or its exports, or select several and move them to the Trash. Recordings being recorded or open in an editor are marked, and stay out of the Trash. Agents can list recordings too: `list_recordings`, or `visor list`.
+
+### Fixed
+- **Recording something that doesn't move:** a window or screen that stayed completely still while it was recorded came out with no picture. It's now recorded as it looked. The same goes for one that changed during a pause and then stayed still: the video goes on with how it looks now, not how it looked before the pause.
 
 ## 0.9.1
 

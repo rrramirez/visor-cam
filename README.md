@@ -79,8 +79,8 @@ Electron) and FFmpeg. See [DESIGN.md](DESIGN.md) for the architecture.
      ones, or any folder) or video files (MP4, MOV, M4V, MKV, WebM) as clips,
      at the end or at the playhead (the same choice as for *Record more*, also
      in this menu); or drop them on the editor. A recording comes as you edited
-     it, with its markers and blurs (not its voiceovers). They're copied in,
-     and **⌘Z** takes them out again. To start a recording from video files
+     it, with its markers, blurs and voiceovers. They're copied in, and
+     **⌘Z** takes them out again. To start a recording from video files
      instead, use *New from Video…* in the menu bar or "or start from a video…"
      in the recorder.
    - **Voiceover**: *Record voiceover…* records your voice and/or camera
@@ -89,7 +89,8 @@ Electron) and FFmpeg. See [DESIGN.md](DESIGN.md) for the architecture.
      The voice plays over the video, whose own sound drops to the
      voiceover's *Clip sound* level (25% to start) under it, and your camera
      shows in the bubble there. A voiceover moves with the clips it covers;
-     the Voiceovers section lists them to jump to or delete.
+     a lane under the clips shows where each plays (click one to go there),
+     and the Voiceovers section lists them to jump to or delete.
    - *Remove pauses* finds every stretch of 2 seconds or more where the screen
      stays still and nothing is heard, and removes them all in one step. It
      leaves a moment around what happens, and ignores a spinner or a clock

@@ -109,6 +109,81 @@ fn a_voiceover_is_heard_over_a_quieter_video_and_its_camera_seen() {
 }
 
 #[test]
+fn an_added_recordings_voiceover_is_heard_in_the_export() {
+    // Another recording, 4 s, its first second deleted, narrated over
+    // 2-3 s from 1 s into the voice (loud before that), its sound a
+    // quarter under it.
+    let (other, mut theirs) = project("voiceover-added-from", 4);
+    write_tone_with(&other.join("voice-1.m4a"), 3 * S, |t| {
+        if t < S { 0.9 } else { 0.0 }
+    });
+    let cam = other.join("vcam-1.mp4");
+    let mut w = visor_media::VideoWriter::create(&cam, 320, 240, 30).unwrap();
+    for i in 0..90u64 {
+        w.write(&nv12(320, 240, 235, 128), i * FRAME_US, false)
+            .unwrap();
+    }
+    w.finish(3 * S).unwrap();
+    theirs.voiceovers.push(Voiceover {
+        pieces: vec![VoicePiece {
+            start_us: 2 * S,
+            end_us: 3 * S,
+            file_us: S,
+        }],
+        voice: Some("voice-1.m4a".into()),
+        camera: Some(Track {
+            file: "vcam-1.mp4".into(),
+            width: Some(320),
+            height: Some(240),
+            fps: Some(30),
+            start_us: None,
+        }),
+        clip_sound: 0.25,
+    });
+    theirs.edit.cut(0, S);
+    theirs.save(&other).unwrap();
+
+    // Added to one of 2 s: narrated over 3-4 s of the video.
+    let (dir, mut p) = project("voiceover-added-to", 2);
+    let prepared = visor_media::import::prepare(&dir, &p, std::slice::from_ref(&other)).unwrap();
+    prepared
+        .copy(&dir, &mut |_| {}, &AtomicBool::new(false))
+        .unwrap();
+    for a in prepared.additions.clone() {
+        p.add(a);
+    }
+    let out = exported(&dir, &p, "ducked.mp4");
+    let (before, under, after) = (
+        peak(&out, 2.2, 2.9),
+        peak(&out, 3.25, 3.75),
+        peak(&out, 4.2, 4.8),
+    );
+    assert!(before > 0.5 && after > 0.5, "{before} {after}");
+    assert!((under - before * 0.25).abs() < 0.05, "{under} vs {before}");
+    let mut reader =
+        VideoReader::open(&out, Some((ffmpeg::format::Pixel::YUV420P, 640, 360))).unwrap();
+    reader.seek(3 * S + S / 2).unwrap();
+    let (_, f) = reader.frame_at(3 * S + S / 2).unwrap().unwrap();
+    let bubble = f.data(0)[296 * f.stride(0) + 83];
+    assert!(bubble > 200, "{bubble}");
+
+    // Only its voice, once its own sound is silent under it.
+    write_tone_with(
+        &dir.join(p.voiceovers[0].voice.as_ref().unwrap()),
+        3 * S,
+        |t| {
+            if t < S { 0.9 } else { 0.3 }
+        },
+    );
+    p.voiceovers[0].clip_sound = 0.0;
+    let out = exported(&dir, &p, "voice.mp4");
+    let voice = peak(&out, 3.25, 3.75);
+    assert!((voice - 0.3).abs() < 0.05, "{voice}");
+    common::cleanup(&dir);
+    common::cleanup(&other);
+}
+
+#[test]
 fn remove_pauses_hears_a_voiceover() {
     // A still screen with no sound of its own, narrated over 4–6 s.
     let (dir, mut p) = project("voiceover-pauses", 10);

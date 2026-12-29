@@ -46,6 +46,8 @@ pub struct VideoWriter {
     last_pts: Option<Micros>,
     /// Timestamp of the last packet the encoder gave back.
     last_out: Option<Micros>,
+    /// Nothing was written since the last flush.
+    flushed: bool,
     /// Nominal frame duration. Only the final sample's length depends on it;
     /// MP4 derives the others from timestamp deltas.
     frame_duration: Micros,
@@ -93,6 +95,7 @@ impl VideoWriter {
                         stream_time_base,
                         last_pts: None,
                         last_out: None,
+                        flushed: false,
                         frame_duration: 1_000_000 / Micros::from(fps.max(1)),
                         encoder_name: name,
                     });
@@ -130,6 +133,7 @@ impl VideoWriter {
                 src.height
             );
         }
+        self.hold_after_flush(pts)?;
         // The encoder may still reference the previous frame's buffer.
         // SAFETY: valid, owned AVFrame.
         if unsafe { ffmpeg::ffi::av_frame_make_writable(self.frame.as_mut_ptr()) } < 0 {
@@ -206,7 +210,26 @@ impl VideoWriter {
                 self.drain()?;
             }
         }
+        self.flushed = self.last_pts.is_some();
         crate::track_file::flush(&mut self.output)
+    }
+
+    /// Before the first frame after a [`flush`](Self::flush), at `next`,
+    /// repeats the last one. A flush ends a fragment with a frame whose
+    /// length isn't known yet, so it's written as one frame long, and the
+    /// muxer then moves the next frame up to where it ended: a change after
+    /// a still stretch would show at the stretch's start. This way a copy of
+    /// the picture that's still there is what moves.
+    fn hold_after_flush(&mut self, next: Micros) -> anyhow::Result<()> {
+        let hold = next.saturating_sub(self.frame_duration);
+        if std::mem::take(&mut self.flushed) && self.last_pts.is_some_and(|last| hold > last) {
+            self.frame.set_pts(Some(hold as i64));
+            self.frame.set_kind(picture::Type::None);
+            self.encoder.send_frame(&self.frame)?;
+            self.last_pts = Some(hold);
+            self.drain()?;
+        }
+        Ok(())
     }
 
     /// Flushes the encoder and finalizes the file. Capture only delivers frames
@@ -214,6 +237,7 @@ impl VideoWriter {
     /// end at `end`, the full recording length.
     pub fn finish(mut self, end: Micros) -> anyhow::Result<()> {
         let hold = end.saturating_sub(self.frame_duration);
+        self.hold_after_flush(hold)?;
         if self.last_pts.is_some_and(|last| hold > last) {
             self.frame.set_pts(Some(hold as i64));
             self.frame.set_kind(picture::Type::None);

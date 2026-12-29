@@ -105,6 +105,8 @@ portal + GStreamer).
    paused are dropped. `MediaClock` accumulates paused time, and every written
    PTS is `host_ts - t0 - paused_total`. The tracks stay gapless and in sync,
    and resume needs no encoder restart (video gets a forced keyframe on resume).
+   A screen that isn't changing sends nothing, so its last picture from
+   before the start or resume is recorded until a new one comes.
 4. Visor's own windows (the control bar, the camera bubble, the countdown) are
    **excluded from capture**: they are content-protected (`NSWindowSharingNone`
    / `WDA_EXCLUDEFROMCAPTURE` via winit), and on macOS the `SCContentFilter`
@@ -246,8 +248,6 @@ their permissions across updates.
 
 ## Known limitations and next steps
 
-- Adding a recording that has voiceovers to another one (*Add video*) brings its clips,
-  markers and blurs but not its voiceovers.
 - Windows and Linux backends need testing on real machines.
 - AV1 export links Homebrew's SVT-AV1 dylib (3 MB; Homebrew ships no static
   build). Building SVT-AV1 statically would need `cmake`.

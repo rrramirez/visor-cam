@@ -63,8 +63,9 @@ Times are recorded seconds (or M:SS), as marks and status show them:
   export [--format mp4|webm|webm_av1|gif] [--size original|1080p|720p]
          [--reduce-noise on|off] [--even-volume on|off]   waits until it's written
   add PATH... [--before TIME]   add video files (MP4, MOV, M4V, MKV, WebM) or
-                              other Visor recordings (their folders) at its end,
-                              or before the clip at TIME
+                              other Visor recordings (their folders, with their
+                              markers, blurs and voiceovers) at its end, or
+                              before the clip at TIME
   frame SECONDS [--out FILE]  save the frame at SECONDS, removed or not, as a JPEG
                               (frame-SECONDS.jpg here by default)
   dead-time [--min SECONDS]   list stretches where the screen is still and

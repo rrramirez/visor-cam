@@ -82,23 +82,29 @@ agents' `add_video`, `visor add`) adds other Visor recordings and video files
 (MP4, MOV, M4V, MKV, WebM) at the end or at a place in it, as takes too.
 `import::prepare` reads each one without changing anything: a recording (a
 folder with `project.json`) becomes one take per piece of it, with its edit,
-markers and blurs (`Addition`); a file is probed (`probe_video`: a video stream
+markers, blurs and voiceovers (`Addition`); a file is probed (`probe_video`: a video stream
 Visor can decode, the size as shown, the time it starts, whether its sound can
 be played) and becomes one take whose screen and mic tracks name the same file.
 Each take gets the lowest number no file or take has
 (`Project::free_take_number`), past the one before it in the same addition, and
-keeps its file's extension (`screen-3.mov`). The names are kept as empty files
+keeps its file's extension (`screen-3.mov`); voiceovers' files get numbers of
+their own (`Project::reserve_voiceover`). The names are kept as empty files
 from the moment they're picked (`reserve`), so a take recorded or another
 addition made meanwhile can't take them, and `copy_in` never renames onto a
 file that isn't empty. If Visor quits during a copy, opening the editor removes
-what's left (`import::leftovers`: `.partial` files, and empty take files the
+what's left (`import::leftovers`: `.partial` files, and empty take or voiceover files the
 project doesn't name), unless a copy into it, an agent's or a closed editor's,
-is still running (`App::copies`). `Prepared::copy` copies them in (written as
-`.partial`, then renamed; removed again on failure or cancel), then
+is still running (`App::copies`). `Prepared::copy` copies them in: each is
+written as `.partial`, and all are renamed once the last is done, so until then
+only `.partial` and empty files can be left. (If Visor is killed after that but
+before the project is saved, a moment later, the finished files stay; a
+voiceover's go when the editor closes.) On failure or cancel they're removed
+again, but never a file with something in it that the copy didn't put there. Then
 `Project::add_all` puts each at the recording's end in source time: its takes
 after `duration_us`, its clips in its own play order at the place given or last
 (`EditList::insert_edit`, which keeps what it had removed, and its trimmed
-start, coming back where they did), its markers, and its blurs, placed over the
+start, coming back where they did), its markers, its voiceovers (after this
+recording's own), and its blurs, placed over the
 same content when its frame is letterboxed (`fit_rect`). This recording's blurs
 don't stretch over added footage, unlike over a take recorded onto it. A marker
 at the very end of a take or an addition is moved a microsecond in, so it stays
@@ -156,6 +162,16 @@ track is unreadable.
 
 ## Gotchas
 
+- A screen (or window) that isn't changing sends no frames, so the only picture
+  of a still one comes before recording starts, during the countdown, and what
+  changed in a pause comes in the pause. Buffers from then aren't recorded as
+  they come: `spawn_video` keeps the latest, and records it from the start or
+  resume (`MediaClock::shown_from`) until something newer comes. On Linux the
+  first can show the countdown, so there it's only recorded if nothing newer
+  comes within half a second of the start (`FIRST_WAIT`).
+- The MP4 muxer places the first frame after a flush right after the one before,
+  whatever its time, so `VideoWriter` repeats the old picture first
+  (`hold_after_flush`).
 - Versions before takes read only the first piece's files: a recording with
   takes opened there shows the take's time as the last frame held, silent,
   and saving an edit there drops `takes` and `sources` (their files stay).
@@ -180,6 +196,7 @@ short), `tests/import.rs` (probing, copying, starting a recording from videos,
 a video exported from inside a clip, a recording and a phone's video added and
 exported), `tests/decode.rs` (a file starting late and turned),
 `visor-recorder` (recording more with a fake screen, at the end and inside a
-clip; discard keeps the original), `visor` `agent.rs` (`saved_choices`) and
+clip; discard keeps the original; a still screen), `visor-media`
+`tests/writer.rs` (times after a flush), `visor` `agent.rs` (`saved_choices`) and
 `editor.rs` (`add_take_to_steps`, `add_to_steps`), `cli.rs` (`visor add`). The
 hide / countdown / come back flow is checked live.

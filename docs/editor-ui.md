@@ -8,7 +8,7 @@ callbacks.
 ## How it works
 
 **State.** `EditorWindow` holds the `Project`, the `Player`, and undo / redo
-stacks of `Step`s: a whole `EditList`, marker list or blur list as it was.
+stacks of `Step`s: a whole `EditList`, marker, blur or voiceover list as it was.
 Every change goes through `apply` (edits), `change_markers` or
 `change_blurs`, which push one step, save `project.json` and call
 `refresh_edit_ui` to rebuild the Slint models.
@@ -28,7 +28,8 @@ worked out: two clips that meet at the place look the same whether the addition
 or the user cut them. Recording more makes additions permanent: their `Added`
 steps go, and an addition waiting to be redone can't be. Files copied in that
 the recording no longer uses are deleted when the editor closes
-(`remove_unused_added_files`), and closing cancels a copy. Drops come from
+(`remove_unused_added_files`; voiceovers' by `App::tidy_voiceovers`, see
+[voiceover.md](voiceover.md)), and closing cancels a copy. Drops come from
 winit's `DroppedFile`, one event per file, gathered for 100 ms.
 
 **Where new clips go.** *At the playhead* or *At the end* (`PlaceChoice`, under
@@ -78,7 +79,12 @@ part shows, and clips the rest.
 - blur bands (`BlurBand`, one per part of a blur that plays) and the picked
   blur's edges, marker flags and the thumbnail mark, placed by
   `Layout::display`; ruler ticks are times in the video, placed where they
-  play.
+  play;
+- the voiceovers' lane, under the clips while the recording has voiceovers.
+  The timeline is taller by its height, so the clips keep theirs. Its bars
+  (`voice_bars`) are described in [voiceover.md](voiceover.md). `track.clips`
+  is the height of the clips alone; the selection, markers and playhead span
+  the lane too.
 
 **Shortcuts.** Space play/pause, ← → step (into the next or previous clip at
 a clip's end), I / O selection, ⌫ delete the selection, T trim, C or ⌘B cut
@@ -93,17 +99,24 @@ space.
 
 ## Invariants
 
+- What's drawn on a clip belongs to one clip (its index), so that it can
+  follow `shift` while a clip is dragged: something that goes on across two
+  clips is two rows, one for each.
+- A picked voiceover is the only thing picked. Otherwise ⌫ or ← → would act on
+  a selection or an edge right after a click on a voiceover's bar.
+  `pick-voiceover` lets go of the selection, edges and blur, and picking one
+  of those lets go of it (`changed` callbacks).
 - The player's position is always source time. Convert at the boundary:
   `timeline_pos` to show it, `source_at` for a click.
 - An edit change clears the selection (`set_edit`): its fractions refer to the
   old timeline.
 - A step to undo holds a whole list, so undo restores the order of clips
   along with their ranges.
-- Only one addition copies at a time, and none while exporting or finding
-  pauses; while it copies, Export, *Remove pauses* and *Record more* wait
-  (`is_busy`), as each would act on the recording without it. An agent's
-  copy that finishes after the editor was opened is refused if the editor
-  is busy.
+- Only one addition copies at a time, and none while exporting, finding pauses
+  or recording a voiceover (a drop can come during any of them); while it
+  copies, Export, *Remove pauses* and *Record more* wait (`is_busy`), as each
+  would act on the recording without it. An agent's copy that finishes after
+  the editor was opened is refused if the editor is busy.
 
 ## Gotchas
 

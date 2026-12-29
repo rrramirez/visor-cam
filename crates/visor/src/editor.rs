@@ -190,7 +190,8 @@ fn add_to_steps(
                 end_us: at + x.end_us,
                 ..x.clone()
             })),
-            Step::Added(_) | Step::TakenOut(..) | Step::Voiceovers(_) => {}
+            Step::Voiceovers(v) => v.extend(part.voiceovers.iter().map(|x| x.clone().later(at))),
+            Step::Added(_) | Step::TakenOut(..) => {}
         }
     }
     before
@@ -212,7 +213,8 @@ fn strip_from_steps(steps: &mut [Step], at: Micros, before: Vec<EditList>) {
             }
             Step::Markers(m) => m.retain(|m| m.at_us < at),
             Step::Blurs(b) => b.retain(|b| b.start_us < at),
-            Step::Added(_) | Step::TakenOut(..) | Step::Voiceovers(_) => {}
+            Step::Voiceovers(v) => v.retain(|v| !v.is_from(at)),
+            Step::Added(_) | Step::TakenOut(..) => {}
         }
     }
 }
@@ -621,6 +623,16 @@ impl EditorWindow {
                         v.remove(i);
                     }
                 });
+            }
+        });
+        on!(on_seek_voice_bar, |e, i| {
+            // By its source time: a fraction of the timeline may round to
+            // just before its clip, which is another.
+            let bar = usize::try_from(i)
+                .ok()
+                .and_then(|i| voice_bars(&e.project.borrow()).into_iter().nth(i));
+            if let Some(bar) = bar {
+                e.control().seek(bar.source);
             }
         });
         on!(on_voiceover_sound, |e, i, x, done| {
@@ -1675,7 +1687,8 @@ impl EditorWindow {
     /// or last: they're copied in the background, then added as one step
     /// to undo. `reply`
     /// hears where each landed in source time, or why none was added.
-    /// Refused at once (with why) while exporting, finding pauses or adding.
+    /// Refused at once (with why) while exporting, finding pauses, adding or
+    /// recording a voiceover (a drop can come at any time).
     pub fn add_videos(
         &self,
         paths: Vec<PathBuf>,
@@ -1690,6 +1703,8 @@ impl EditorWindow {
             Some("Wait for Remove pauses to finish, then add it.")
         } else if self.adding.borrow().is_some() {
             Some("Still adding the last one.")
+        } else if self.voiceover_active() {
+            Some("Finish the voiceover, then add it.")
         } else {
             None
         };
@@ -1827,8 +1842,7 @@ impl EditorWindow {
             .map(|t| t.file.as_str())
             .collect();
         for v in &project.voiceovers {
-            used.extend(v.voice.as_deref());
-            used.extend(v.camera.as_ref().map(|c| c.file.as_str()));
+            used.extend(v.files());
         }
         for name in self.added_files.borrow_mut().drain(..) {
             // Voiceovers' files may still be read by a job that outlives
@@ -1918,6 +1932,7 @@ impl EditorWindow {
 
     fn refresh_edit_ui(&self) {
         self.show_voiceovers();
+        self.show_voice_bars();
         let project = self.project.borrow();
         let d = project.duration_us.max(1) as f64;
         let edit = &project.edit;
@@ -2461,6 +2476,36 @@ impl EditorWindow {
         self.me.clone()
     }
 
+    /// The timeline's lane of voiceovers.
+    fn show_voice_bars(&self) {
+        let p = self.project.borrow();
+        let frac = |t: Micros| (t as f64 / p.duration_us.max(1) as f64) as f32;
+        let bars = voice_bars(&p);
+        let rows = bars.iter().map(|b| b.row + 1).max().unwrap_or(1);
+        let bars: Vec<crate::VoiceBar> = bars
+            .into_iter()
+            .map(|b| {
+                let v = &p.voiceovers[b.voiceover];
+                let covered = b.covered.iter().map(|&(start, end)| crate::Span {
+                    start: frac(start),
+                    end: frac(end),
+                });
+                crate::VoiceBar {
+                    voiceover: b.voiceover as i32,
+                    clip: b.clip as i32,
+                    start: frac(b.start),
+                    end: frac(b.end),
+                    row: b.row as i32,
+                    voice: v.voice.is_some(),
+                    camera: v.camera.is_some(),
+                    covered: ModelRc::new(covered.collect::<VecModel<_>>()),
+                }
+            })
+            .collect();
+        self.ui.set_voice_rows(rows as i32);
+        self.ui.set_voice_bars(ModelRc::new(VecModel::from(bars)));
+    }
+
     /// The Voiceovers section's rows.
     fn show_voiceovers(&self) {
         let rows: Vec<crate::VoiceoverRow> = {
@@ -2477,6 +2522,10 @@ impl EditorWindow {
                 })
                 .collect()
         };
+        // One added, deleted or undone may leave the others renumbered.
+        if self.ui.get_voiceovers().row_count() != rows.len() {
+            self.ui.set_picked_voiceover(-1);
+        }
         self.ui.set_voiceovers(ModelRc::new(VecModel::from(rows)));
     }
 
@@ -2755,19 +2804,9 @@ impl EditorWindow {
         self.end_voiceover_playback();
     }
 
-    /// The next number free for voiceover files in the folder.
-    fn next_voiceover_number(&self) -> usize {
-        let taken = |n: usize| {
-            self.dir.join(format!("voice-{n}.m4a")).exists()
-                || self.dir.join(format!("vcam-{n}.mp4")).exists()
-        };
-        (1..).find(|&n| !taken(n)).unwrap_or(1)
-    }
-
     /// Record: a countdown, then the stretch plays (silent, at 1x) while
     /// the voice and camera record.
     fn start_voiceover(&self) {
-        let n = self.next_voiceover_number();
         let started = {
             let mut guard = self.vo.borrow_mut();
             let Some(vo) = guard.as_mut() else { return };
@@ -2783,6 +2822,28 @@ impl EditorWindow {
                     .set_vo_note("Choose a microphone or a camera to record from.".into());
                 return;
             }
+            // Its files' names are kept first: an agent's addition may be
+            // copying voiceovers in right now.
+            let (voice, camera) = (mic.is_some(), cam.is_some());
+            let n = match self
+                .project
+                .borrow()
+                .reserve_voiceover(&self.dir, voice, camera)
+            {
+                Ok(n) => n,
+                Err(e) => {
+                    self.ui
+                        .set_vo_note(format!("Couldn't start recording: {e}").into());
+                    return;
+                }
+            };
+            let names: Vec<String> = [
+                voice.then(|| visor_core::project::voice_file(n)),
+                camera.then(|| visor_core::project::voice_camera_file(n)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
             match visor_recorder::VoiceRecorder::start(&self.dir, n, mic, cam) {
                 Ok(mut r) => {
                     if let Some((_, m)) = &vo.mic {
@@ -2791,15 +2852,18 @@ impl EditorWindow {
                     if let Some((_, c)) = &vo.camera {
                         r.keep(Box::new(c.clone()));
                     }
-                    for name in [format!("voice-{n}.m4a"), format!("vcam-{n}.mp4")] {
-                        self.added_files.borrow_mut().push(name);
-                    }
+                    self.added_files.borrow_mut().extend(names);
                     vo.recorder = Some(r);
                     vo.preview = None;
                     vo.countdown = 3;
                     Ok(vo.from)
                 }
-                Err(e) => Err(format!("Couldn't start recording: {e:#}")),
+                Err(e) => {
+                    for name in names {
+                        let _ = std::fs::remove_file(self.dir.join(name));
+                    }
+                    Err(format!("Couldn't start recording: {e:#}"))
+                }
             }
         };
         let from = match started {
@@ -3042,6 +3106,124 @@ fn insert_place(edit: &EditList, pos: Micros, fps: f64) -> Option<Micros> {
     }
 }
 
+/// Where a voiceover plays in one clip, for the timeline's lane. Its times
+/// are timeline times.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct VoiceBar {
+    /// Its place in `Project::voiceovers`.
+    voiceover: usize,
+    clip: usize,
+    start: Micros,
+    end: Micros,
+    /// The source time at `start`.
+    source: Micros,
+    /// Which row of the lane it's on: the first, unless earlier voiceovers
+    /// play there too.
+    row: usize,
+    /// The parts of it that later voiceovers play over in its place.
+    covered: Vec<(Micros, Micros)>,
+}
+
+/// The lane's most rows. With more voiceovers over the same moment, the
+/// later ones share the last, the latest in front.
+const VOICE_ROWS: usize = 3;
+
+/// The timeline's voiceover bars, by voiceover, then from left to right: one
+/// for each stretch of a clip it plays over without a break. Each belongs to
+/// one clip, as clips move apart.
+fn voice_bars(project: &Project) -> Vec<VoiceBar> {
+    let layout = Layout::new(&project.edit, project.duration_us);
+    let mut bars: Vec<VoiceBar> = Vec::new();
+    for (i, v) in project.voiceovers.iter().enumerate() {
+        let first = bars.len();
+        let mut pieces: Vec<_> = v.pieces.iter().map(|p| (p.start_us, p.end_us)).collect();
+        pieces.sort_unstable();
+        for seg in layout.segments().iter().filter(|s| s.kept) {
+            let mut last: Option<(Micros, Micros)> = None;
+            let mut stretches = Vec::new();
+            for &(start, end) in &pieces {
+                let (a, b) = (start.max(seg.range.0), end.min(seg.range.1));
+                if b <= a {
+                    continue;
+                }
+                last = match last {
+                    Some((from, to)) if a <= to => Some((from, to.max(b))),
+                    _ => {
+                        stretches.extend(last);
+                        Some((a, b))
+                    }
+                };
+            }
+            stretches.extend(last);
+            for (a, b) in stretches {
+                let shown = |t: Micros| seg.at + (t - seg.range.0);
+                let (start, end) = (shown(a), shown(b));
+                // The first row free of earlier voiceovers there.
+                let taken = |row: usize| {
+                    bars[..first]
+                        .iter()
+                        .any(|o| o.row == row && o.start < end && o.end > start)
+                };
+                let row = (0..VOICE_ROWS - 1).find(|&r| !taken(r));
+                bars.push(VoiceBar {
+                    voiceover: i,
+                    clip: seg.clip,
+                    start,
+                    end,
+                    source: a,
+                    row: row.unwrap_or(VOICE_ROWS - 1),
+                    covered: covered(v, &project.voiceovers[i + 1..], a, b)
+                        .into_iter()
+                        .map(|(a, b)| (shown(a), shown(b)))
+                        .collect(),
+                });
+            }
+        }
+    }
+    bars
+}
+
+/// The parts of source `[start, end)` where nothing of voiceover `v` plays:
+/// `later` ones have a voice in place of its voice, and a camera in place of
+/// its camera (see `Project::parts`).
+fn covered(
+    v: &visor_core::Voiceover,
+    later: &[visor_core::Voiceover],
+    start: Micros,
+    end: Micros,
+) -> Vec<(Micros, Micros)> {
+    // What's covered only changes where a later one starts or ends.
+    let mut at: Vec<Micros> = later
+        .iter()
+        .flat_map(|o| &o.pieces)
+        .flat_map(|p| [p.start_us, p.end_us])
+        .filter(|t| (start..end).contains(t))
+        .chain([start, end])
+        .collect();
+    at.sort_unstable();
+    at.dedup();
+    let mut out: Vec<(Micros, Micros)> = Vec::new();
+    for (a, b) in at.iter().copied().zip(at.iter().copied().skip(1)) {
+        let over = |has: fn(&visor_core::Voiceover) -> bool| {
+            later
+                .iter()
+                .filter(|o| has(o))
+                .flat_map(|o| &o.pieces)
+                .any(|p| p.start_us <= a && b <= p.end_us)
+        };
+        let voice_plays = v.voice.is_some() && !over(|o| o.voice.is_some());
+        let camera_plays = v.camera.is_some() && !over(|o| o.camera.is_some());
+        if voice_plays || camera_plays {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if last.1 == a => last.1 = b,
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
 /// `t` if the edit keeps it, else the closest kept frame before it (the
 /// playhead rests just past the last kept frame after playing to the end),
 /// else the first kept frame.
@@ -3257,6 +3439,16 @@ mod tests {
             width: 0.5,
             height: 0.5,
         };
+        let vo = |n: usize, start_us, end_us| visor_core::Voiceover {
+            pieces: vec![visor_core::VoicePiece {
+                start_us,
+                end_us,
+                file_us: 0,
+            }],
+            voice: Some(format!("voice-{n}.m4a")),
+            camera: None,
+            clip_sound: 0.25,
+        };
         let mut cut = EditList::full(20);
         cut.cut(5, 8);
         let before = || {
@@ -3266,6 +3458,8 @@ mod tests {
                 Step::Blurs(vec![blur(0, 20)]),
                 Step::Added(Added::default()),
                 Step::Edit(cut.clone()),
+                Step::Voiceovers(Vec::new()),
+                Step::Voiceovers(vec![vo(1, 15, 20)]),
             ]
         };
         let mut edit = EditList::full(10);
@@ -3276,6 +3470,7 @@ mod tests {
             edit,
             markers: vec![marker(4)],
             blurs: vec![blur(1, 3)],
+            voiceovers: vec![vo(2, 0, 4), vo(3, 5, 6)],
             size: None,
         };
         let mut steps = before();
@@ -3294,6 +3489,15 @@ mod tests {
         );
         let Step::Edit(e) = &steps[4] else { panic!() };
         assert_eq!(e.ranges(), [Range(0, 5), Range(8, 20), Range(22, 30)]);
+        // Its voiceovers after this recording's, also before there were any.
+        let Step::Voiceovers(v) = &steps[5] else {
+            panic!()
+        };
+        assert_eq!(*v, [vo(2, 20, 24), vo(3, 25, 26)]);
+        let Step::Voiceovers(v) = &steps[6] else {
+            panic!()
+        };
+        assert_eq!(*v, [vo(1, 15, 20), vo(2, 20, 24), vo(3, 25, 26)]);
 
         // A marker right at the end stays when the addition is undone.
         let mut end = vec![Step::Markers(vec![marker(20)])];
@@ -3309,6 +3513,7 @@ mod tests {
                 (Step::Markers(x), Step::Markers(y)) => assert_eq!(*x, y),
                 (Step::Blurs(x), Step::Blurs(y)) => assert_eq!(*x, y),
                 (Step::Added(_), Step::Added(_)) => {}
+                (Step::Voiceovers(x), Step::Voiceovers(y)) => assert_eq!(*x, y),
                 _ => panic!("steps changed kind"),
             }
         }
@@ -3358,6 +3563,7 @@ mod tests {
             edit: EditList::full(5),
             markers: Vec::new(),
             blurs: Vec::new(),
+            voiceovers: Vec::new(),
             size: None,
         };
         let mut steps = before();
@@ -3619,6 +3825,138 @@ mod tests {
                 .pieces
                 .is_empty()
         );
+    }
+
+    /// A voiceover over these stretches of source time, with a voice
+    /// and/or a camera.
+    fn voiceover(pieces: &[(Micros, Micros)], voice: bool, camera: bool) -> visor_core::Voiceover {
+        let mut file_us = 0;
+        visor_core::Voiceover {
+            pieces: pieces
+                .iter()
+                .map(|&(start_us, end_us)| {
+                    let at = file_us;
+                    file_us += end_us - start_us;
+                    visor_core::VoicePiece {
+                        start_us,
+                        end_us,
+                        file_us: at,
+                    }
+                })
+                .collect(),
+            voice: voice.then(|| "voice-1.m4a".into()),
+            camera: camera.then(visor_core::Track::default),
+            clip_sound: 0.25,
+        }
+    }
+
+    /// Each bar's voiceover, clip, and start and end on the timeline.
+    fn shown(p: &Project) -> Vec<(usize, usize, Micros, Micros)> {
+        voice_bars(p)
+            .iter()
+            .map(|b| (b.voiceover, b.clip, b.start, b.end))
+            .collect()
+    }
+
+    #[test]
+    fn voiceover_bars_follow_what_plays_of_them() {
+        let mut p = Project::new("Demo", "", 100);
+        assert!(voice_bars(&p).is_empty());
+        // Recorded across two clips: a bar on each, which move apart.
+        p.edit.split(50);
+        p.voiceovers = vec![voiceover(&[(30, 50), (50, 70)], true, false)];
+        assert_eq!(shown(&p), [(0, 0, 30, 50), (0, 1, 50, 70)]);
+        let whole = p.edit.clone();
+        p.edit.move_clip(1, 0);
+        assert_eq!(shown(&p), [(0, 0, 0, 20), (0, 1, 80, 100)]);
+        // Each knows the recorded moment it starts at.
+        let starts: Vec<_> = voice_bars(&p).iter().map(|b| b.source).collect();
+        assert_eq!(starts, [50, 30]);
+        // Split around what's deleted, and back with it.
+        p.edit = whole.clone();
+        p.edit.cut(35, 40);
+        assert_eq!(shown(&p), [(0, 0, 30, 35), (0, 1, 40, 50), (0, 2, 50, 70)]);
+        p.edit.cut(20, 80);
+        assert!(voice_bars(&p).is_empty());
+        p.edit = whole;
+        assert_eq!(shown(&p), [(0, 0, 30, 50), (0, 1, 50, 70)]);
+        // Pieces that touch in a clip are one bar: here they were recorded
+        // over two clips since put back together.
+        p.edit = EditList::full(100);
+        assert_eq!(shown(&p), [(0, 0, 30, 70)]);
+        // Pieces apart in one clip aren't.
+        p.voiceovers = vec![voiceover(&[(60, 70), (10, 20)], true, false)];
+        assert_eq!(shown(&p), [(0, 0, 10, 20), (0, 0, 60, 70)]);
+    }
+
+    #[test]
+    fn a_narrated_recording_put_inside_a_narrated_clip_keeps_both_voices() {
+        let mut p = Project::new("Demo", "", 100);
+        p.voiceovers = vec![voiceover(&[(20, 80)], true, false)];
+        let before = p.clone();
+        let mut other = Project::new("Other", "", 30);
+        other.voiceovers = vec![voiceover(&[(10, 20)], true, false)];
+        let at = p.add_at(other.take_addition(0), Some(50));
+        assert_eq!(at, 100);
+        // The clip is cut at 50: its voiceover goes on after what was put
+        // in, which plays with its own.
+        assert_eq!(shown(&p), [(0, 0, 20, 50), (0, 2, 80, 110), (1, 1, 60, 70)]);
+        assert!(voice_bars(&p).iter().all(|b| b.covered.is_empty()));
+        // Undone, as `undo_redo` does.
+        p.take_addition(at);
+        p.edit = before.edit.clone();
+        assert_eq!(p.voiceovers, before.voiceovers);
+        assert_eq!(shown(&p), [(0, 0, 20, 80)]);
+    }
+
+    #[test]
+    fn overlapping_voiceover_bars_show_which_plays() {
+        let mut p = Project::new("Demo", "", 100);
+        let rows = |p: &Project| -> Vec<_> {
+            voice_bars(p)
+                .into_iter()
+                .map(|b| (b.voiceover, b.row, b.covered))
+                .collect()
+        };
+        // The later one plays where they overlap; each has its own row
+        // there, and one that overlaps nothing stays on the first.
+        p.voiceovers = vec![
+            voiceover(&[(0, 50)], true, false),
+            voiceover(&[(20, 30), (40, 60)], true, true),
+            voiceover(&[(70, 80)], true, false),
+        ];
+        assert_eq!(
+            rows(&p),
+            [
+                (0, 0, vec![(20, 30), (40, 50)]),
+                (1, 1, vec![]),
+                (1, 1, vec![]),
+                (2, 0, vec![]),
+            ]
+        );
+        // On the timeline, not in the recording, once clips are moved.
+        p.edit.split(40);
+        p.edit.move_clip(1, 0);
+        let first: Vec<_> = rows(&p).into_iter().filter(|r| r.0 == 0).collect();
+        assert_eq!(first, [(0, 0, vec![(0, 10)]), (0, 0, vec![(80, 90)])]);
+        // A later camera leaves an earlier voice playing.
+        p.edit = EditList::full(100);
+        p.voiceovers = vec![
+            voiceover(&[(0, 50)], true, false),
+            voiceover(&[(0, 50)], false, true),
+        ];
+        assert_eq!(rows(&p), [(0, 0, vec![]), (1, 1, vec![])]);
+        // It takes a later voice and a later camera to silence both.
+        p.voiceovers = vec![
+            voiceover(&[(0, 50)], true, true),
+            voiceover(&[(0, 30)], true, false),
+            voiceover(&[(20, 50)], false, true),
+        ];
+        assert_eq!(rows(&p)[0], (0, 0, vec![(20, 30)]));
+        // The lane stops growing at a few rows; later ones share the last.
+        p.voiceovers = vec![voiceover(&[(0, 50)], true, false); 5];
+        let rows: Vec<_> = voice_bars(&p).iter().map(|b| b.row).collect();
+        assert_eq!(rows, [0, 1, 2, 2, 2]);
     }
 
     #[test]
