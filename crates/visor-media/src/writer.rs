@@ -64,8 +64,8 @@ impl VideoWriter {
         if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
             bail!("frame size {width}x{height} must be even");
         }
-        let mut output =
-            format::output(path).with_context(|| format!("creating {}", path.display()))?;
+        let mut output = format::output_as(path, "mp4")
+            .with_context(|| format!("creating {}", path.display()))?;
         let global_header = output
             .format()
             .flags()

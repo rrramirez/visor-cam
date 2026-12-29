@@ -1,4 +1,5 @@
-//! Videos added to a recording from elsewhere: another app's, a phone's.
+//! Videos and images added to a recording from elsewhere: another app's, a
+//! phone's.
 
 use std::collections::HashMap;
 use std::fs;
@@ -11,9 +12,11 @@ use ffmpeg_next::{self as ffmpeg, Packet, Rational, media};
 use visor_core::project::{
     CAMERA_FILE, MIC_FILE, PROJECT_FILE, SCREEN_FILE, SYSTEM_FILE, voice_camera_file, voice_file,
 };
+use visor_core::still::{STILL_LEN, still_edit};
 use visor_core::{Addition, EditList, Micros, Project, Take, Track, Tracks, VoicePiece, Voiceover};
 
-use crate::decode::{open_input, rotation};
+use crate::decode::{VideoReader, open_input, rotation};
+use crate::still::{self, IMAGE_EXTENSIONS, is_image_file};
 
 /// The kinds of file a video can be added from.
 pub const VIDEO_EXTENSIONS: [&str; 5] = ["mp4", "mov", "m4v", "mkv", "webm"];
@@ -34,17 +37,34 @@ pub struct VideoInfo {
 /// The extensions a file picker offers, in lower and upper case: some
 /// (Linux's) match them case by case, and phones name files `IMG_0001.MOV`.
 pub fn picker_extensions() -> Vec<String> {
-    VIDEO_EXTENSIONS
+    in_both_cases(&VIDEO_EXTENSIONS)
+}
+
+/// [`picker_extensions`] for adding to a recording: images too.
+pub fn addable_extensions() -> Vec<String> {
+    [
+        in_both_cases(&VIDEO_EXTENSIONS),
+        in_both_cases(&IMAGE_EXTENSIONS),
+    ]
+    .concat()
+}
+
+fn in_both_cases(extensions: &[&str]) -> Vec<String> {
+    extensions
         .iter()
         .flat_map(|e| [e.to_string(), e.to_ascii_uppercase()])
         .collect()
 }
 
-/// Whether `path` is named like a video that can be added.
-pub fn is_video_file(path: &Path) -> bool {
+pub(crate) fn has_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        .is_some_and(|e| extensions.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Whether `path` is named like a video that can be added.
+pub fn is_video_file(path: &Path) -> bool {
+    has_extension(path, &VIDEO_EXTENSIONS)
 }
 
 /// Reads what's in a video to add, refusing what Visor can't play: other
@@ -178,13 +198,16 @@ fn copy_to(
     Ok(())
 }
 
-/// What adding some recordings and videos to a recording takes: what each
+/// What adding some recordings, videos and images to a recording takes: what each
 /// adds ([`Project::add`], in order) and the files to copy in first.
 #[derive(Debug, Clone)]
 pub struct Prepared {
     pub additions: Vec<Addition>,
     /// Each file to copy, and its name in the recording's folder.
     pub copies: Vec<(PathBuf, String)>,
+    /// Those of them that are images, by name: drawn into a video of this
+    /// size instead of copied.
+    pub images: HashMap<String, (u32, u32)>,
 }
 
 /// Whether `path` is a Visor recording's folder.
@@ -192,9 +215,10 @@ pub fn is_recording(path: &Path) -> bool {
     path.join(PROJECT_FILE).is_file()
 }
 
-/// Reads `paths` (Visor recording folders and video files), to add to the
+/// Reads `paths` (Visor recording folders, video files and images), to add to the
 /// recording `project` in `dir`, refusing any it can't: this recording
-/// itself, one being recorded or with a file missing, a video it can't play.
+/// itself, one being recorded or with a file missing, a video it can't play, an
+/// image it can't read.
 /// Their files get the next free take numbers
 /// ([`Project::free_take_number`]), and voiceovers' the next free ones of
 /// theirs ([`Project::reserve_voiceover`]), kept as empty files in `dir` until [`Prepared::copy`] fills them in, so nothing else
@@ -203,6 +227,7 @@ pub fn prepare(dir: &Path, project: &Project, paths: &[PathBuf]) -> anyhow::Resu
     let mut prepared = Prepared {
         additions: Vec::new(),
         copies: Vec::new(),
+        images: HashMap::new(),
     };
     let result = prepare_into(dir, project, paths, &mut prepared);
     if result.is_err() {
@@ -248,6 +273,8 @@ fn prepare_into(
                 return Err(anyhow!("can't add a recording to itself"));
             }
             recording(dir, project, path, &mut next, &mut prepared.copies)
+        } else if is_image_file(path) {
+            image(dir, project, path, &mut next, prepared)
         } else {
             video(dir, project, path, &mut next, &mut prepared.copies)
         }
@@ -307,12 +334,11 @@ impl Prepared {
         let mut done = 0u64;
         for ((src, name), &size) in self.copies.iter().zip(&sizes) {
             *started += 1;
-            copy_to(
-                src,
-                &partial(name),
-                &mut |p| progress((done as f64 + p * size as f64) / total),
-                cancel,
-            )
+            let mut progress = |p| progress((done as f64 + p * size as f64) / total);
+            match self.images.get(name) {
+                Some(&frame) => still::render(src, &partial(name), frame, &mut progress, cancel),
+                None => copy_to(src, &partial(name), &mut progress, cancel),
+            }
             .with_context(|| format!("copying {}", src.display()))?;
             done += size;
         }
@@ -373,16 +399,16 @@ fn recording(
         .takes
         .first()
         .map_or(theirs.duration_us, |t| t.start_us);
-    let pieces = std::iter::once((0, first_end, &theirs.tracks))
+    let pieces = std::iter::once((0, first_end, &theirs.tracks, false))
         .chain(
             theirs
                 .takes
                 .iter()
-                .map(|t| (t.start_us, t.duration_us, &t.tracks)),
+                .map(|t| (t.start_us, t.duration_us, &t.tracks, t.still)),
         )
-        .filter(|&(_, len, _)| len > 0);
+        .filter(|&(_, len, _, _)| len > 0);
     let pieces = pieces
-        .map(|(start_us, duration_us, tracks)| {
+        .map(|(start_us, duration_us, tracks, still)| {
             let n = take_number(dir, project, next);
             // A file two tracks share (a video's picture and sound) is
             // copied once.
@@ -418,7 +444,7 @@ fn recording(
                 duration_us,
                 tracks,
                 added: true,
-                still: false,
+                still,
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
@@ -503,7 +529,9 @@ fn video(
     copies: &mut Vec<(PathBuf, String)>,
 ) -> anyhow::Result<Addition> {
     if !is_video_file(src) {
-        return Err(anyhow!("Visor can add MP4, MOV, M4V, MKV and WebM videos"));
+        return Err(anyhow!(
+            "Visor can add MP4, MOV, M4V, MKV and WebM videos, and PNG, JPEG and WebP images"
+        ));
     }
     let n = take_number(dir, project, next);
     let file_name = src
@@ -544,6 +572,61 @@ fn video(
         blurs: Vec::new(),
         voiceovers: Vec::new(),
         size: Some(info.size),
+    })
+}
+
+/// The size of the recording `project`'s frames.
+fn frame_size(dir: &Path, project: &Project) -> anyhow::Result<(u32, u32)> {
+    let screen = project.tracks.screen.as_ref();
+    if let Some(size) = screen
+        .and_then(|t| t.width.zip(t.height))
+        .filter(|s| s.0 > 0 && s.1 > 0)
+    {
+        return Ok(size);
+    }
+    let parts = project.parts(visor_core::TrackKind::Screen);
+    let reader = VideoReader::open_parts(dir, &parts, None);
+    Ok(reader.context("can't read the recording's size")?.size())
+}
+
+/// An image: one take, a video of it drawn at the recording's size, whose
+/// clip shows a part of it (see [`visor_core::still`]).
+fn image(
+    dir: &Path,
+    project: &Project,
+    src: &Path,
+    next: &mut usize,
+    prepared: &mut Prepared,
+) -> anyhow::Result<Addition> {
+    let n = take_number(dir, project, next);
+    let name = numbered(SCREEN_FILE, n, SCREEN_FILE);
+    reserve(dir, &mut prepared.copies, src.to_path_buf(), name.clone())?;
+    // All of it, so one that's damaged is refused before anything is added.
+    still::read(src)?;
+    let size = still::drawn_size(frame_size(dir, project)?);
+    prepared.images.insert(name.clone(), size);
+    Ok(Addition {
+        duration_us: STILL_LEN,
+        pieces: vec![Take {
+            start_us: 0,
+            duration_us: STILL_LEN,
+            tracks: Tracks {
+                screen: Some(Track {
+                    file: name,
+                    width: Some(size.0),
+                    height: Some(size.1),
+                    ..Track::default()
+                }),
+                ..Tracks::default()
+            },
+            added: true,
+            still: true,
+        }],
+        edit: still_edit(),
+        markers: Vec::new(),
+        blurs: Vec::new(),
+        voiceovers: Vec::new(),
+        size: Some(size),
     })
 }
 
@@ -601,6 +684,12 @@ pub fn new_recording(
         return Err(anyhow!(
             "{} is a Visor recording: open it and add videos there instead",
             r.display()
+        ));
+    }
+    if let Some(i) = paths.iter().find(|p| is_image_file(p)) {
+        return Err(anyhow!(
+            "{} is an image: start from a video, then add images to it",
+            i.file_name().unwrap_or(i.as_os_str()).to_string_lossy()
         ));
     }
     let title = name

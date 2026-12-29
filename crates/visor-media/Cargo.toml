@@ -14,3 +14,6 @@ crossbeam-channel.workspace = true
 cpal = "0.18"
 # Links the system FFmpeg via pkg-config.
 ffmpeg-next.workspace = true
+# Added images: what Slint's compiler already brings, plus WebP. Packaged
+# builds' FFmpeg has no decoders for them.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }

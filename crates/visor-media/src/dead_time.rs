@@ -51,7 +51,7 @@ pub const MIN_LEN: Micros = 2_000_000;
 
 /// The stretches of the recording in `dir` at least `min_len` long where
 /// the screen stays still and nothing is heard, leaving out what the edit
-/// already cuts. Decodes the whole recording, so run it off the UI thread;
+/// already cuts, and images. Decodes the whole recording, so run it off the UI thread;
 /// it fails soon after `cancel` is set.
 pub fn find(
     dir: &Path,
@@ -59,7 +59,8 @@ pub fn find(
     min_len: Micros,
     cancel: &AtomicBool,
 ) -> anyhow::Result<Vec<Range>> {
-    let mut active = Vec::new();
+    // An image shows for as long as it was asked to.
+    let mut active = project.stills();
     if project.has_track(TrackKind::Screen) {
         let size = project
             .tracks
