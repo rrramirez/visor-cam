@@ -541,11 +541,10 @@ impl EditorWindow {
         self.section.borrow().running.is_some()
     }
 
-    /// Whether all of it is being transcribed again: a line corrected
-    /// meanwhile would be replaced.
+    /// Whether all of it is being transcribed again, or will be once the
+    /// model is here: a line corrected meanwhile would be replaced.
     pub fn remaking(&self) -> bool {
-        let s = self.section.borrow();
-        (s.running.is_some() && s.again) || app().is_agent_remaking(&self.dir)
+        self.section.borrow().redoing() || app().is_agent_remaking(&self.dir)
     }
 
     /// Transcribes it for an agent, as the button would, in `language` if it

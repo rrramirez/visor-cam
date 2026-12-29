@@ -64,7 +64,8 @@ without them. An agent's export never waits: it has no subtitles if there's no t
 
 **Corrections.** `correct` marks a line `edited`. Undo is a `Step::Line` with the line's voice, start and
 text, not its index, as lines may have been added since. Transcribing everything again loses
-corrections (the editor asks first) and drops those steps; lines can't be corrected while that runs.
+corrections (the editor asks first) and drops those steps; lines can't be corrected while that runs or waits
+for its model.
 
 **Undo.** Undoing an addition or a voiceover leaves its lines in memory, so redo has them, but not in
 the file (`Transcript::kept`): every save of the project saves the transcript too if what's kept of

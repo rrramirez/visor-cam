@@ -2816,7 +2816,8 @@ export component Editor inherits Window {
                         }
                         Text {
                             text: !root.export-subtitles ? "What's said, as a file beside the video, for YouTube and players."
-                                : root.tr-stage >= 2 ? "It's being transcribed now; the export starts once that's done."
+                                : root.tr-stage == 2 ? "The speech model is downloading; Visor transcribes it once that's here, then exports."
+                                : root.tr-stage == 3 ? "It's being transcribed now; the export starts once that's done."
                                 : !root.tr-made ? "Not transcribed yet: Visor does that first, then exports."
                                 : root.tr-missing != "" ? "Not transcribed yet: " + root.tr-missing + ". Visor does that first, then exports."
                                 : root.tr-lines.length == 0 ? "No one was heard speaking, so there won't be one."
