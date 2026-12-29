@@ -1023,20 +1023,27 @@ impl Project {
     /// truncated `project.json`. The temp file is created fresh, never
     /// opened through an existing symlink.
     pub fn save(&self, dir: &Path) -> Result<(), ProjectError> {
-        let tmp = dir.join(format!("{PROJECT_FILE}.tmp"));
-        match fs::remove_file(&tmp) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
-        }
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
-        file.write_all(&serde_json::to_vec_pretty(self)?)?;
-        drop(file);
-        fs::rename(tmp, dir.join(PROJECT_FILE))?;
+        write_whole(dir, PROJECT_FILE, &serde_json::to_vec_pretty(self)?)?;
         Ok(())
     }
+}
+
+/// Writes `name` in the project folder `dir` in one go: a crash leaves the
+/// file as it was. A link left where it's first written isn't followed, as
+/// the folder can come from elsewhere.
+pub(crate) fn write_whole(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let tmp = dir.join(format!("{name}.tmp"));
+    match fs::remove_file(&tmp) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?;
+    file.write_all(bytes)?;
+    drop(file);
+    fs::rename(tmp, dir.join(name))
 }
 
 /// A bare file name: no directories, no `..`, not absolute.
