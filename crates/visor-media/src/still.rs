@@ -106,7 +106,7 @@ pub(crate) fn render(
         .write(true)
         .create_new(true)
         .open(dst)?;
-    let mut writer = VideoWriter::create(dst, size.0, size.1, 30)?;
+    let mut writer = VideoWriter::create_still(dst, size.0, size.1)?;
     let first_shown = (STILL_MAX - STILL_SHOWN) / EVERY;
     for i in 0..STILL_LEN / EVERY {
         if cancel.load(Ordering::Relaxed) {

@@ -126,8 +126,11 @@ instead of copying it: upright (EXIF), over black, fitted into the recording's
 frame size (4096 a side at most, as hardware encoders take). The bars are part
 of the picture. The video repeats the picture every second, with a keyframe
 every 10 s and where the clip starts, so seeking is quick and it takes little
-room; blurs over part of an image don't go by those repeats (see
-[edit-model.md](edit-model.md)). How a clip shows part of it is there too. Images
+room (`VideoWriter::create_still`: x264 at constant quality, as a bit rate starved the later
+keyframes until a detailed image turned grey); blurs over part of an image don't go by those repeats (see
+[edit-model.md](edit-model.md)). How a clip shows part of it is there too. *Remove pauses* never
+offers an image, and leaves its silence out of the levels it takes a track's background
+noise from (`dead_time.rs`). Images
 can't start a recording: its frame size is its first piece's.
 
 **Starting from videos.** *New from Video…* (menu bar), "or start from a

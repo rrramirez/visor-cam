@@ -369,6 +369,19 @@ fn blurred_in_preview(dir: &Path, project: &Project, at: &[u64]) -> Vec<bool> {
 }
 
 #[test]
+fn an_image_is_as_sharp_when_it_shows_as_at_first() {
+    let (dir, project) = squares("stills-sharp", Range(0, S));
+    let file = &project.takes[0].tracks.screen.as_ref().unwrap().file;
+    let mut reader = open(&dir.join(file));
+    while let Some((t, f)) = reader.next_frame().unwrap() {
+        let row = &f.data(0)[f.stride(0) * 180..][40..600];
+        let (low, high) = (row.iter().min().unwrap(), row.iter().max().unwrap());
+        assert!(high - low > 150, "{low}–{high} at {t}");
+    }
+    cleanup(&dir);
+}
+
+#[test]
 fn a_blur_over_part_of_an_image_starts_and_ends_when_it_says() {
     let (from, to) = (700_000, 1_400_000);
     let (dir, project) = squares("stills-part", Range(from, to));

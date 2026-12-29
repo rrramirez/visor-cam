@@ -60,6 +60,15 @@ unsafe impl Send for VideoWriter {}
 
 impl VideoWriter {
     pub fn create(path: &Path, width: u32, height: u32, fps: u32) -> anyhow::Result<Self> {
+        Self::open(path, width, height, fps, false)
+    }
+
+    /// Likewise for one picture written again and again, seldom (an image).
+    pub(crate) fn create_still(path: &Path, width: u32, height: u32) -> anyhow::Result<Self> {
+        Self::open(path, width, height, 30, true)
+    }
+
+    fn open(path: &Path, width: u32, height: u32, fps: u32, still: bool) -> anyhow::Result<Self> {
         ffmpeg::init()?;
         if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
             bail!("frame size {width}x{height} must be even");
@@ -76,7 +85,7 @@ impl VideoWriter {
             let Some(codec) = encoder::find_by_name(name) else {
                 continue;
             };
-            match open_h264(codec, name, width, height, fps, global_header) {
+            match open_h264(codec, name, (width, height), fps, still, global_header) {
                 Ok(encoder) => {
                     let mut stream = output.add_stream(codec)?;
                     stream.set_parameters(&encoder);
@@ -266,9 +275,9 @@ impl VideoWriter {
 fn open_h264(
     codec: ffmpeg::Codec,
     name: &str,
-    width: u32,
-    height: u32,
+    (width, height): (u32, u32),
     fps: u32,
+    still: bool,
     global_header: bool,
 ) -> Result<encoder::Video, ffmpeg::Error> {
     let mut enc = codec::context::Context::new_with_codec(codec)
@@ -301,6 +310,11 @@ fn open_h264(
         "libx264" => {
             opts.set("preset", "veryfast");
             opts.set("tune", "zerolatency");
+            // Kept to a bit rate, it makes up for the first keyframe's size
+            // by greying out the later ones.
+            if still {
+                opts.set("crf", "18");
+            }
         }
         "h264_mf" => {
             // Windows' software encoder is slower than x264; fall through to
