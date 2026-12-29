@@ -34,6 +34,7 @@ use crate::{
 
 mod agent;
 mod agent_edits;
+mod put_away;
 mod recordings;
 pub mod speech;
 
@@ -82,6 +83,8 @@ pub struct App {
     prefs: RefCell<Option<Preferences>>,
     /// The Recordings window, once opened.
     library: RefCell<Option<Rc<crate::library::LibraryWindow>>>,
+    /// The windows put away for the one that shows.
+    put_away: RefCell<put_away::PutAway>,
     area_window: RefCell<Option<AreaSelector>>,
     /// Border around the display chosen in the panel, with several displays.
     screen_highlight: RefCell<Option<Highlight>>,
@@ -208,6 +211,7 @@ impl App {
             editors: RefCell::default(),
             prefs: RefCell::default(),
             library: RefCell::default(),
+            put_away: RefCell::default(),
             area_window: RefCell::default(),
             screen_highlight: RefCell::default(),
             next_start_id: std::cell::Cell::new(1),
@@ -564,6 +568,7 @@ impl App {
         if !matches!(*self.session.borrow(), Session::Idle) {
             return;
         }
+        self.make_room_for_panel();
         let existing = self.panel.borrow().as_ref().map(|p| p.ui.clone_strong());
         if let Some(ui) = existing {
             // Devices are released after each recording and when the panel
@@ -629,6 +634,41 @@ impl App {
         let _ = ui.show();
         platform::activate();
         self.update_screen_highlight();
+    }
+
+    /// Puts *Recordings* away for the recorder panel.
+    fn make_room_for_panel(&self) {
+        self.put_away.borrow_mut().panel_opened();
+        self.hide_library();
+        self.update_dock();
+    }
+
+    /// Whether the recorder panel is showing, or hidden only while the user
+    /// draws the area to record.
+    fn panel_in_use(&self) -> bool {
+        let panel = self.panel.borrow();
+        self.area_window.borrow().is_some()
+            || panel.as_ref().is_some_and(|p| p.ui.window().is_visible())
+    }
+
+    /// Puts the recorder panel away for another window, letting go of the
+    /// camera and mic, and tells whether it was showing. It stays while a
+    /// start waits for it, or a recording to record more onto.
+    fn put_panel_away(&self) -> bool {
+        let ui = self.panel.borrow().as_ref().map(|p| p.ui.clone_strong());
+        let Some(ui) = ui.filter(|ui| ui.window().is_visible()) else {
+            return false;
+        };
+        if !matches!(*self.session.borrow(), Session::Idle)
+            || self.pending_start.borrow().is_some()
+            || self.more.borrow().is_some()
+        {
+            return false;
+        }
+        let _ = ui.hide();
+        self.release_devices();
+        self.update_screen_highlight();
+        true
     }
 
     /// Outlines the display chosen in the panel while it is open in Screen
@@ -1268,6 +1308,7 @@ impl App {
                     p.ui.set_area_label(area_label(rect).into());
                     let _ = p.ui.show();
                 }
+                app.make_room_for_panel();
             }
             platform::activate();
         });
@@ -1282,6 +1323,7 @@ impl App {
                 }
                 let _ = p.ui.show();
             }
+            app.make_room_for_panel();
             app.update_screen_highlight();
         });
         if let Some(p) = &*self.panel.borrow() {
@@ -1836,6 +1878,7 @@ impl App {
             match self.editor_for(&more) {
                 Some(editor) => {
                     editor.take_added(self.more_place.get());
+                    self.make_room_for_editor();
                     platform::activate();
                 }
                 None if result.is_ok() && after != agent::AfterStop::Nothing => {
@@ -1951,6 +1994,7 @@ impl App {
     fn show_hidden_editor(&self, dir: &std::path::Path) {
         if let Some(editor) = self.editor_for(dir) {
             editor.show();
+            self.make_room_for_editor();
             platform::activate();
         }
     }
@@ -1966,14 +2010,16 @@ impl App {
         {
             return;
         }
-        if let Some(existing) = self.editors.borrow().iter().find(|e| e.dir() == dir) {
+        if let Some(existing) = self.editor_for(&dir) {
             existing.show();
+            self.make_room_for_editor();
             platform::activate();
             return;
         }
         match EditorWindow::open(dir.clone(), name_first) {
             Ok(editor) => {
                 self.editors.borrow_mut().push(editor);
+                self.make_room_for_editor();
                 self.update_dock();
                 // It's Open there now.
                 self.library_changed();
@@ -1989,8 +2035,27 @@ impl App {
         }
     }
 
+    /// An editor shows: the Recordings window and the recorder panel, which
+    /// it was chosen from or instead of, go.
+    fn make_room_for_editor(&self) {
+        let library = self.library_visible();
+        self.put_away.borrow_mut().editor_opened(library);
+        self.hide_library();
+        self.put_panel_away();
+    }
+
     pub fn editor_closed(&self, dir: &std::path::Path, jobs: Jobs) {
         self.editors.borrow_mut().retain(|e| e.dir() != dir);
+        // Back to the Recordings window it was opened from, unless the user
+        // has gone on to record something.
+        if self.editors.borrow().is_empty() {
+            let recording = !matches!(*self.session.borrow(), Session::Idle)
+                || self.pending_start.borrow().is_some()
+                || self.panel_in_use();
+            if self.put_away.borrow_mut().editors_closed(recording) {
+                self.open_library();
+            }
+        }
         self.update_dock();
         self.refresh_tray();
         // The folder takes the recording's name once nothing has it open:

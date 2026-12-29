@@ -19,7 +19,8 @@ sound for it. Clicks on the rail are saved (`Settings::editor_tool`), so the nex
 there; what shows a tab to go with something else isn't (**M** shows *Markers*, **B** *Blur*, a
 voiceover's bar *Voice*). Changing tabs keeps a line being corrected and lets go of selected ones,
 or **⌫** would cut lines that aren't in sight. The panel's edge drags (`editor_panel_width`). A new
-tool goes at the end of `tools`, or saved choices point at the wrong one.
+tool goes at the end of `tools`, or saved choices point at the wrong one. The rail has colors of its
+own (`Theme.toolbar`), lighter than the panel's, to stand out from it.
 
 **Top bar.** The name (click it to rename; Esc gives the old one back), undo and redo, and *Export…*,
 which gives way to the progress while exporting. What came of an export, or why something couldn't

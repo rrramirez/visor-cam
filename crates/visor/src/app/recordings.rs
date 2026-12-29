@@ -18,12 +18,30 @@ impl App {
         }
         if let Some(w) = self.library.borrow().clone() {
             w.set_note("");
+            let panel = self.put_panel_away();
+            self.put_away.borrow_mut().library_opened(panel);
             w.show();
             platform::focus(w.window());
         }
         self.library_changed();
         self.update_dock();
         platform::activate();
+    }
+
+    /// The user closed the Recordings window: back to the recorder panel, if
+    /// it was open before.
+    pub fn library_closed(&self) {
+        self.update_dock();
+        if self.put_away.borrow_mut().library_closed() {
+            self.open_panel();
+        }
+    }
+
+    /// Hides it for another window.
+    pub(super) fn hide_library(&self) {
+        if let Some(w) = self.library.borrow().as_ref().filter(|w| w.is_visible()) {
+            w.hide();
+        }
     }
 
     /// Starts a recording from video files the user picks, and opens it

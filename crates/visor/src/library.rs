@@ -203,6 +203,10 @@ impl LibraryWindow {
         let _ = self.ui.show();
     }
 
+    pub fn hide(&self) {
+        let _ = self.ui.hide();
+    }
+
     pub fn is_visible(&self) -> bool {
         self.ui.window().is_visible()
     }
@@ -491,7 +495,7 @@ fn wire(ui: &Library, weak: Weak<LibraryWindow>) {
         });
     }
     ui.window().on_close_requested(|| {
-        post(|app| app.update_dock());
+        post(|app| app.library_closed());
         slint::CloseRequestResponse::HideWindow
     });
 }

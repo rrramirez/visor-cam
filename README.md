@@ -138,7 +138,8 @@ newest first. Double-click one (or press Return) to open it in the editor;
 click the name of the selected one to rename it; select several (⌘-click,
 ⇧-click) and press ⌫ to move them to the Trash. A card's menu also shows it in
 Finder or shows its exports. Recordings being recorded or open in an editor
-say so, and can't be moved to the Trash.
+say so, and can't be moved to the Trash. Opening one puts this window
+away until you close the editor.
 
 Command line: `visor --edit <recording folder>` opens a recording;
 `visor --library` opens the Recordings window;
