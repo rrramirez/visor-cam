@@ -14,8 +14,7 @@
 # Without a certificate the app is ad-hoc signed: on other Macs it must be
 # opened with right-click → Open the first time.
 #
-# Requires: Rust, Xcode command line tools, Homebrew `x264 libvpx opus
-# svt-av1 pkgconf cmake`.
+# Requires: Rust, Xcode command line tools, Homebrew `pkgconf cmake`.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -89,6 +88,19 @@ python3 packaging/macos/bundle_dylibs.py "$app/Contents/MacOS/visor" "$app/Conte
 ditto "$sparkle" "$app/Contents/Frameworks/Sparkle.framework"
 rm -rf "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" \
     "$app/Contents/Frameworks/Sparkle.framework/XPCServices"
+
+echo "==> Checking what macOS everything is built for"
+# One line for each file, and the macOS it says it needs.
+needs="$(find "$app" -type f | while read -r file; do
+    otool -l "$file" 2>/dev/null | awk -v file="${file#"$app/"}" '
+        $1 == "cmd" { old = $2 == "LC_VERSION_MIN_MACOSX" }
+        $1 == "minos" || (old && $1 == "version") { print $2, file }'
+done)"
+[ -n "$needs" ] || { echo "error: found nothing to check" >&2; exit 1; }
+if awk -v oldest="$oldest" '$1 + 0 > oldest + 0' <<<"$needs" | grep .; then
+    echo "error: these are built for a macOS newer than $oldest, the oldest Visor runs on" >&2
+    exit 1
+fi
 
 # The hardened runtime stops other code from being injected into Visor (for
 # example with DYLD_INSERT_LIBRARIES) and riding its screen, camera and

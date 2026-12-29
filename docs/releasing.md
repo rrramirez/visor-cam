@@ -54,6 +54,11 @@ there, or the next version announces it again.
   `package-macos.sh` does it. Sparkle orders versions by `CFBundleVersion`, and
   ignores what follows a dash: with `0.10.0-rc.1` there, nobody on it would be
   offered `rc.2` or `0.10.0`.
+- **Everything in the app is built for the oldest macOS Visor runs on**
+  (`LSMinimumSystemVersion`), or it may not start there. `package-macos.sh`
+  refuses anything newer. So `build-ffmpeg-macos.sh` builds the codec libraries
+  from source: Homebrew's are for the macOS of the Mac they're installed on.
+  Versions up to `0.10.0-rc.2` had them.
 - **The channel's name is the same in `updates.rs` (`channels`) and
   `release-macos.sh`.** Otherwise candidates reach no one.
 - **A candidate doesn't deploy its own `site/`.** The site describes the version

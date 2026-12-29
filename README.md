@@ -227,7 +227,7 @@ can use (its token is in your settings folder).
 ### macOS
 
 ```sh
-brew install ffmpeg pkgconf x264 libvpx opus svt-av1 cmake
+brew install ffmpeg pkgconf cmake
 curl https://sh.rustup.rs -sSf | sh      # if you don't have Rust
 cargo test --workspace
 cargo run -p visor                       # the app
@@ -238,8 +238,9 @@ scripts/package-macos.sh                 # dist/Visor.app and dist/Visor-<versio
 
 Development builds link Homebrew's FFmpeg. Packaging instead builds a
 minimal FFmpeg 7.1 (`scripts/build-ffmpeg-macos.sh`: only the codecs, formats
-and filters Visor uses, with x264/libvpx/opus linked in) and bundles just
-those libraries, which keeps the app small.
+and filters Visor uses, with x264, libvpx, opus and SVT-AV1 built from source
+and linked in) and bundles just those libraries, which keeps the app small and
+running on macOS 14.
 
 Signing: with a *Developer ID Application* certificate in the keychain, the
 app is signed with it (hardened runtime), and with a notarytool keychain
