@@ -27,6 +27,15 @@ const DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 /// recording is paused) before what its writer holds is saved to the file,
 /// so a crash loses little. Matches the tracks' fragment length.
 const IDLE_FLUSH: Duration = Duration::from_millis(500);
+/// How long after recording starts a screen may send nothing before the last
+/// picture it sent earlier is recorded as what was on it. On Linux Visor's
+/// countdown can't be kept out of the recording, so that picture could show
+/// it; hiding the countdown sends a new one.
+const FIRST_WAIT: Micros = if cfg!(target_os = "linux") {
+    500_000
+} else {
+    0
+};
 
 pub struct RecorderOptions {
     pub config: RecordingConfig,
@@ -188,9 +197,10 @@ impl Recorder {
             project.tracks = tracks;
         }
 
-        let mut start_clock = MediaClock::start(host_now());
+        let now = host_now();
+        let mut start_clock = MediaClock::start(now);
         if start_paused {
-            start_clock.pause(host_now());
+            start_clock.pause(now);
         }
         let clock: ClockRef = Arc::new(Mutex::new(start_clock));
         let mut workers = vec![spawn_video(
@@ -198,6 +208,7 @@ impl Recorder {
             session.video.clone(),
             screen_writer,
             clock.clone(),
+            FIRST_WAIT,
         )?];
         if let (Some(cam), Some(writer)) = (&camera, camera_writer) {
             workers.push(spawn_video(
@@ -205,6 +216,7 @@ impl Recorder {
                 cam.subscribe(),
                 writer,
                 clock.clone(),
+                FIRST_WAIT,
             )?);
         }
         if let (Some(mic), Some(writer)) = (&mic, mic_writer) {
@@ -465,7 +477,13 @@ impl VoiceRecorder {
         if let Some((rx, (w, h))) = camera {
             let file = voice_camera_file(n);
             let writer = VideoWriter::create(&dir.join(&file), w, h, 30)?;
-            workers.push(spawn_video("camera", rx, writer, clock.clone())?);
+            workers.push(spawn_video(
+                "camera",
+                rx,
+                writer,
+                clock.clone(),
+                FIRST_WAIT,
+            )?);
             cam = Some(Track {
                 file,
                 width: Some(w),
@@ -569,25 +587,66 @@ fn spawn_video<F: Borrow<VideoFrame> + Send + 'static>(
     rx: Receiver<F>,
     mut writer: VideoWriter,
     clock: ClockRef,
+    first_wait: Micros,
 ) -> anyhow::Result<Worker> {
     let (stop_tx, stop_rx) = bounded(1);
     let handle = thread::Builder::new()
         .name(format!("visor-{track}"))
         .spawn(move || {
             let mut epoch = usize::MAX;
-            let write = |writer: &mut VideoWriter, frame: &F| -> anyhow::Result<bool> {
-                let frame = frame.borrow();
-                let (pts, now_epoch) = {
+            // The latest picture that came before recording started, or in a
+            // pause. A screen that isn't changing sends no other, so it's
+            // recorded from the start or resume until something else comes.
+            let mut waiting: Option<VideoFrame> = None;
+            let write = |writer: &mut VideoWriter, next: Next<F>| -> anyhow::Result<bool> {
+                // `until`: up to when the waiting picture was on screen, as
+                // far as known, in recorded time.
+                let (pts, shown_from, until, now_epoch) = {
                     let c = clock.lock().unwrap();
-                    (c.pts(frame.host_ts), c.epoch())
+                    let (pts, until) = match next {
+                        Next::Item(frame) => {
+                            let at = frame.borrow().host_ts;
+                            (c.pts(at), c.shown_from(at))
+                        }
+                        Next::Idle => (None, None),
+                        Next::Stop(at) => (None, Some(c.elapsed(at))),
+                    };
+                    (
+                        pts,
+                        waiting.as_ref().and_then(|w| c.shown_from(w.host_ts)),
+                        until.unwrap_or_else(|| c.elapsed(host_now())),
+                        c.epoch(),
+                    )
                 };
-                let Some(pts) = pts else {
-                    return Ok(false);
-                };
-                let keyframe = now_epoch != epoch;
-                epoch = now_epoch;
-                writer.write(frame, pts, keyframe)?;
-                Ok(true)
+                let mut keyframe = now_epoch != epoch;
+                let mut wrote = false;
+                // The first picture may be about to be replaced; one replaced
+                // in a later pause, or at the stop, isn't.
+                let first = epoch == usize::MAX;
+                let settled = matches!(next, Next::Stop(_))
+                    || (matches!(next, Next::Item(_)) && pts.is_none());
+                let wait = if first && !settled { first_wait } else { 0 };
+                if let Some(from) = shown_from
+                    && until > from + wait
+                    && let Some(frame) = waiting.take()
+                {
+                    writer.write(&frame, from, keyframe)?;
+                    keyframe = false;
+                    wrote = true;
+                }
+                if let Next::Item(frame) = next {
+                    if let Some(pts) = pts {
+                        waiting = None;
+                        writer.write(frame.borrow(), pts, keyframe)?;
+                        wrote = true;
+                    } else {
+                        waiting = Some(frame.borrow().clone());
+                    }
+                }
+                if wrote {
+                    epoch = now_epoch;
+                }
+                Ok(wrote)
             };
             let stop_at =
                 run_until_stopped(&rx, &stop_rx, &mut writer, write, VideoWriter::flush, |f| {
@@ -613,7 +672,10 @@ fn spawn_audio<B: Borrow<AudioBuffer> + Send + 'static>(
     let handle = thread::Builder::new()
         .name(format!("visor-{track}"))
         .spawn(move || {
-            let write = |writer: &mut AudioWriter, buf: &B| -> anyhow::Result<bool> {
+            let write = |writer: &mut AudioWriter, next: Next<B>| -> anyhow::Result<bool> {
+                let Next::Item(buf) = next else {
+                    return Ok(false);
+                };
                 let buf = buf.borrow();
                 let Some(pts) = clock.lock().unwrap().pts(buf.host_ts) else {
                     return Ok(false);
@@ -635,15 +697,24 @@ fn spawn_audio<B: Borrow<AudioBuffer> + Send + 'static>(
     })
 }
 
+/// What a track's `write` is given (see [`run_until_stopped`]).
+enum Next<'a, T> {
+    Item(&'a T),
+    /// Nothing has come for [`IDLE_FLUSH`].
+    Idle,
+    /// Nothing more comes: the track stops at this time.
+    Stop(Micros),
+}
+
 /// Feeds items to `write` until a stop time arrives, then drains items
 /// captured before that time. Returns the stop time. `write` says whether
-/// it wrote the item (nothing is written while paused); once nothing has
+/// it wrote anything (nothing is written while paused); once nothing has
 /// been written for [`IDLE_FLUSH`], `flush` saves what the writer holds.
 fn run_until_stopped<T, W>(
     rx: &Receiver<T>,
     stop_rx: &Receiver<Micros>,
     writer: &mut W,
-    mut write: impl FnMut(&mut W, &T) -> anyhow::Result<bool>,
+    mut write: impl FnMut(&mut W, Next<T>) -> anyhow::Result<bool>,
     flush: impl Fn(&mut W) -> anyhow::Result<()>,
     timestamp: impl Fn(&T) -> Micros,
 ) -> anyhow::Result<Micros> {
@@ -658,7 +729,7 @@ fn run_until_stopped<T, W>(
         select! {
             recv(rx) -> item => match item {
                 Ok(item) => {
-                    if write(writer, &item)? {
+                    if write(writer, Next::Item(&item))? {
                         last_write = Some(Instant::now());
                     }
                 }
@@ -671,7 +742,11 @@ fn run_until_stopped<T, W>(
                 }
             },
             recv(stop_rx) -> at => break at.unwrap_or_else(|_| host_now()),
-            default(IDLE_FLUSH) => {}
+            default(IDLE_FLUSH) => {
+                if write(writer, Next::Idle)? {
+                    last_write = Some(Instant::now());
+                }
+            }
         }
         if last_write.is_some_and(|t: Instant| t.elapsed() >= IDLE_FLUSH) {
             flush_or_warn(writer);
@@ -681,11 +756,12 @@ fn run_until_stopped<T, W>(
     loop {
         match rx.recv_timeout(DRAIN_TIMEOUT) {
             Ok(item) if timestamp(&item) <= stop_at => {
-                write(writer, &item)?;
+                write(writer, Next::Item(&item))?;
             }
             Ok(_) | Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
         }
     }
+    write(writer, Next::Stop(stop_at))?;
     Ok(stop_at)
 }
 
@@ -793,6 +869,127 @@ mod tests {
         }
     }
 
+    fn picture(luma: u8) -> VideoFrame {
+        VideoFrame {
+            host_ts: host_now(),
+            width: 64,
+            height: 64,
+            format: visor_core::PixelFormat::Nv12,
+            planes: vec![
+                visor_core::Plane {
+                    data: vec![luma; 64 * 64].into(),
+                    stride: 64,
+                },
+                visor_core::Plane {
+                    data: vec![128u8; 64 * 32].into(),
+                    stride: 64,
+                },
+            ],
+        }
+    }
+
+    /// A screen that only sends the pictures a test gives it, as macOS does
+    /// for one that isn't changing.
+    struct StillScreen(Receiver<VideoFrame>);
+
+    impl Backend for StillScreen {
+        fn shareable(&self) -> anyhow::Result<visor_capture::Shareable> {
+            Ok(visor_capture::Shareable::default())
+        }
+
+        fn start(&self, _: &ScreenRequest) -> anyhow::Result<ScreenSession> {
+            Ok(ScreenSession::new(
+                self.0.clone(),
+                (64, 64),
+                None,
+                || Ok(()),
+            ))
+        }
+    }
+
+    /// The brightness of the picture `screen.mp4` shows at `at`.
+    fn luma_at(dir: &Path, at: Micros) -> Option<u8> {
+        let mut video =
+            visor_media::decode::VideoReader::open(&dir.join(SCREEN_FILE), None).unwrap();
+        let (_, frame) = video.frame_at(at).unwrap()?;
+        Some(frame.data(0)[0])
+    }
+
+    #[test]
+    fn a_still_screen_is_recorded_from_its_only_picture() {
+        // Sent before recording starts, or during the countdown, and stopped
+        // before or after the track has gone idle.
+        for (name, countdown, length) in [
+            ("no-countdown", false, 200),
+            ("countdown", true, 200),
+            ("countdown-long", true, 1_300),
+        ] {
+            let dir =
+                std::env::temp_dir().join(format!("visor-still-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let (tx, rx) = bounded(8);
+            if !countdown {
+                tx.send(picture(100)).unwrap();
+            }
+            let rec = Recorder::start(
+                &StillScreen(rx),
+                RecorderOptions {
+                    start_paused: countdown,
+                    ..options(&dir, false)
+                },
+            )
+            .unwrap();
+            if countdown {
+                // The last one before recording starts is what's on screen.
+                tx.send(picture(30)).unwrap();
+                tx.send(picture(100)).unwrap();
+                thread::sleep(Duration::from_millis(100));
+                rec.resume();
+            }
+            thread::sleep(Duration::from_millis(length));
+            let (_, project) = rec.stop().unwrap();
+            for at in [0, project.duration_us - 40_000] {
+                let luma = luma_at(&dir, at);
+                assert!(
+                    luma.is_some_and(|l| l.abs_diff(100) < 5),
+                    "{name} at {at}: {luma:?}"
+                );
+            }
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_screen_that_changed_while_paused_shows_it_from_the_resume() {
+        let dir = std::env::temp_dir().join(format!("visor-still-pause-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (tx, rx) = bounded(8);
+        let rec = Recorder::start(&StillScreen(rx), options(&dir, false)).unwrap();
+        tx.send(picture(30)).unwrap();
+        thread::sleep(Duration::from_millis(300));
+        rec.pause();
+        let paused_at = rec.elapsed();
+        tx.send(picture(200)).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        rec.resume();
+        thread::sleep(Duration::from_millis(900));
+        // A late change doesn't stand in for what was there since the resume.
+        tx.send(picture(100)).unwrap();
+        thread::sleep(Duration::from_millis(200));
+        let (_, project) = rec.stop().unwrap();
+        let near = |at, want: u8| {
+            let luma = luma_at(&dir, at);
+            assert!(
+                luma.is_some_and(|l| l.abs_diff(want) < 5),
+                "at {at}: {luma:?}, not {want}"
+            );
+        };
+        near(paused_at - 50_000, 30);
+        near(paused_at + 50_000, 200);
+        near(project.duration_us - 40_000, 100);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     fn options(dir: &Path, append: bool) -> RecorderOptions {
         RecorderOptions {
             config: RecordingConfig::display(1),
@@ -849,6 +1046,135 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Records a [`StillScreen`] through `steps` (see [`Step`]) and checks
+    /// what it shows in the middle of each stretch.
+    fn check_still(name: &str, countdown: Option<u8>, steps: &[Step]) {
+        let dir = std::env::temp_dir().join(format!("visor-still-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (tx, rx) = bounded(8);
+        let rec = Recorder::start(
+            &StillScreen(rx),
+            RecorderOptions {
+                start_paused: countdown.is_some(),
+                ..options(&dir, false)
+            },
+        )
+        .unwrap();
+        if let Some(luma) = countdown {
+            tx.send(picture(luma)).unwrap();
+            thread::sleep(Duration::from_millis(50));
+            rec.resume();
+        }
+        let mut want = Vec::new();
+        for step in steps {
+            match *step {
+                Step::Show(luma) => tx.send(picture(luma)).unwrap(),
+                Step::Record(ms, luma) => {
+                    let from = rec.elapsed();
+                    thread::sleep(Duration::from_millis(ms));
+                    want.push(((from + rec.elapsed()) / 2, luma));
+                }
+                Step::PauseAndShow(luma) => {
+                    rec.pause();
+                    tx.send(picture(luma)).unwrap();
+                    thread::sleep(Duration::from_millis(50));
+                    rec.resume();
+                }
+            }
+        }
+        rec.stop().unwrap();
+        for (at, want) in want {
+            let luma = luma_at(&dir, at);
+            assert!(
+                luma.is_some_and(|l| l.abs_diff(want) < 8),
+                "{name} at {at}: {luma:?}, not {want}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    enum Step {
+        Show(u8),
+        /// Records for so many milliseconds, showing this.
+        Record(u64, u8),
+        /// Pauses, changes to this, and resumes.
+        PauseAndShow(u8),
+    }
+
+    #[test]
+    fn each_short_stretch_of_a_still_screen_shows_what_was_on_it() {
+        use Step::*;
+        check_still(
+            "pause-soon",
+            Some(100),
+            &[Record(300, 100), PauseAndShow(200), Record(300, 200)],
+        );
+        check_still(
+            "pauses",
+            None,
+            &[
+                Show(30),
+                Record(300, 30),
+                PauseAndShow(100),
+                Record(300, 100),
+                PauseAndShow(200),
+                Record(300, 200),
+            ],
+        );
+        check_still(
+            "change-soon",
+            None,
+            &[
+                Show(30),
+                Record(300, 30),
+                PauseAndShow(100),
+                Record(300, 100),
+                Show(200),
+                Record(300, 200),
+            ],
+        );
+        // On Linux the first could show the countdown.
+        if !cfg!(target_os = "linux") {
+            check_still(
+                "change-soon-after-countdown",
+                Some(100),
+                &[Record(300, 100), Show(200), Record(300, 200)],
+            );
+        }
+    }
+
+    #[test]
+    fn a_picture_that_may_show_the_countdown_waits_for_a_newer_one() {
+        // As on Linux: dropped for one soon after the start, used without.
+        for (newer, want) in [(Some(200), 200), (None, 100)] {
+            let dir = std::env::temp_dir().join(format!(
+                "visor-first-wait-{}-{}",
+                newer.is_some(),
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let writer = VideoWriter::create(&dir.join(SCREEN_FILE), 64, 64, 30).unwrap();
+            let mut clock = MediaClock::start(host_now());
+            clock.pause(host_now());
+            let clock: ClockRef = Arc::new(Mutex::new(clock));
+            let (tx, rx) = bounded(8);
+            let worker = spawn_video("screen", rx, writer, clock.clone(), 500_000).unwrap();
+            tx.send(picture(100)).unwrap();
+            thread::sleep(Duration::from_millis(50));
+            clock.lock().unwrap().resume(host_now());
+            thread::sleep(Duration::from_millis(100));
+            if let Some(luma) = newer {
+                tx.send(picture(luma)).unwrap();
+            }
+            thread::sleep(Duration::from_millis(1_100));
+            worker.stop.send(host_now()).unwrap();
+            worker.handle.join().unwrap().unwrap();
+            let luma = luma_at(&dir, 0);
+            assert!(luma.is_some_and(|l| l.abs_diff(want) < 8), "{luma:?}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
     #[test]
     fn idle_tracks_are_flushed() {
         // Items 1-3 are written, then 4-9 aren't (paused) though they keep
@@ -868,7 +1194,10 @@ mod tests {
             &rx,
             &stop_rx,
             &mut log,
-            |log, &i| {
+            |log, next| {
+                let Next::Item(&i) = next else {
+                    return Ok(false);
+                };
                 log.push(format!("{i}"));
                 Ok(i <= 3)
             },
@@ -930,8 +1259,10 @@ mod tests {
             &rx,
             &stop_rx,
             &mut seen,
-            |seen, &t| {
-                seen.push(t);
+            |seen, next| {
+                if let Next::Item(&t) = next {
+                    seen.push(t);
+                }
                 Ok(true)
             },
             |_| Ok(()),

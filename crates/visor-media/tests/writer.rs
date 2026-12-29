@@ -176,3 +176,40 @@ fn converts_rgbx_like_bgra() {
     }
     common::cleanup(&dir);
 }
+
+/// The time and brightness of each frame in the file.
+fn frames(path: &std::path::Path) -> Vec<(u64, u8)> {
+    let mut video = visor_media::decode::VideoReader::open(path, None).unwrap();
+    let mut all = Vec::new();
+    while let Some((at, frame)) = video.next_frame().unwrap() {
+        all.push((at, frame.data(0)[0]));
+    }
+    all
+}
+
+#[test]
+fn what_comes_after_a_still_stretch_keeps_its_time() {
+    // Without and with a forced keyframe (as after a pause).
+    for keyframe in [false, true] {
+        let dir = common::temp_dir(&format!("after-still-{keyframe}"));
+        let path = dir.join("screen.mp4");
+        let mut writer = VideoWriter::create(&path, 320, 240, 30).unwrap();
+        writer.write(&nv12(320, 240, 320, 40), 0, true).unwrap();
+        // Still from the first picture, so it's saved on its own; then it
+        // changes, and is still again to the end.
+        writer.flush().unwrap();
+        writer
+            .write(&nv12(320, 240, 320, 200), 3_000_000, keyframe)
+            .unwrap();
+        writer.flush().unwrap();
+        writer.finish(6_000_000).unwrap();
+
+        let all = frames(&path);
+        let (changed, _) = *all.iter().find(|(_, luma)| *luma > 120).unwrap();
+        assert!(changed.abs_diff(3_000_000) < 2_000, "{all:?}");
+        // And the file lasts as long as the recording.
+        let last = all.last().unwrap().0;
+        assert!(last.abs_diff(6_000_000 - 33_333) < 2_000, "{all:?}");
+        common::cleanup(&dir);
+    }
+}

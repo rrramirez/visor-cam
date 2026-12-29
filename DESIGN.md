@@ -105,6 +105,8 @@ portal + GStreamer).
    paused are dropped. `MediaClock` accumulates paused time, and every written
    PTS is `host_ts - t0 - paused_total`. The tracks stay gapless and in sync,
    and resume needs no encoder restart (video gets a forced keyframe on resume).
+   A screen that isn't changing sends nothing, so its last picture from
+   before the start or resume is recorded until a new one comes.
 4. Visor's own windows (the control bar, the camera bubble, the countdown) are
    **excluded from capture**: they are content-protected (`NSWindowSharingNone`
    / `WDA_EXCLUDEFROMCAPTURE` via winit), and on macOS the `SCContentFilter`

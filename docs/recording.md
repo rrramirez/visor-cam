@@ -148,6 +148,16 @@ track is unreadable.
 
 ## Gotchas
 
+- A screen (or window) that isn't changing sends no frames, so the only picture
+  of a still one comes before recording starts, during the countdown, and what
+  changed in a pause comes in the pause. Buffers from then aren't recorded as
+  they come: `spawn_video` keeps the latest, and records it from the start or
+  resume (`MediaClock::shown_from`) until something newer comes. On Linux the
+  first can show the countdown, so there it's only recorded if nothing newer
+  comes within half a second of the start (`FIRST_WAIT`).
+- The MP4 muxer places the first frame after a flush right after the one before,
+  whatever its time, so `VideoWriter` repeats the old picture first
+  (`hold_after_flush`).
 - Versions before takes read only the first piece's files: a recording with
   takes opened there shows the take's time as the last frame held, silent,
   and saving an edit there drops `takes` and `sources` (their files stay).
@@ -172,7 +182,8 @@ track is unreadable.
 starting a recording from videos,
 a recording and a phone's video added and exported), `tests/decode.rs` (a
 file starting late and turned), `visor-recorder` (recording more with a
-fake screen, discard keeps the original), `visor` `agent.rs`
+fake screen, discard keeps the original, a still screen), `visor-media`
+`tests/writer.rs` (times after a flush), `visor` `agent.rs`
 (`saved_choices`) and `editor.rs` (`add_take_to_steps`, `add_to_steps`),
 `cli.rs` (`visor add`). The hide / countdown /
 come back flow is checked live.

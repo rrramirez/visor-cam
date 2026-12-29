@@ -3,7 +3,9 @@
 //! Every capture backend reports buffers in host-clock time. `MediaClock` maps
 //! those to output PTS: `host - t0 - paused_total`. Buffers that arrive while
 //! paused map to `None` and are dropped, so tracks stay gapless and in sync
-//! across pause/resume.
+//! across pause/resume. A screen only sends a picture when it changes, though,
+//! so its last one from before the start or from a pause can still be what's
+//! on it when recording goes on: `shown_from` says from when.
 
 use crate::Micros;
 
@@ -72,6 +74,25 @@ impl MediaClock {
         Some(host_ts - self.t0 - paused_before)
     }
 
+    /// Output time from which a picture captured at `host_ts`, and still on
+    /// screen, is recorded: its own, or when recording starts or resumes if
+    /// it came before that. `None` if that hasn't happened yet.
+    pub fn shown_from(&self, host_ts: Micros) -> Option<Micros> {
+        let mut at = host_ts.max(self.t0);
+        let mut paused_before = 0;
+        for &(start, end) in &self.pauses {
+            if at < start {
+                break;
+            }
+            at = at.max(end);
+            paused_before += end - start;
+        }
+        if self.paused_at.is_some_and(|paused| at >= paused) {
+            return None;
+        }
+        Some(at - self.t0 - paused_before)
+    }
+
     /// Recorded (non-paused) duration as of `host_now`.
     pub fn elapsed(&self, host_now: Micros) -> Micros {
         let now = self.paused_at.unwrap_or(host_now);
@@ -115,5 +136,33 @@ mod tests {
         c.resume(50);
         assert_eq!(c.pts(25), Some(15));
         assert_eq!(c.pts(60), Some(30));
+    }
+
+    #[test]
+    fn a_picture_from_before_or_a_pause_is_shown_from_when_recording_goes_on() {
+        let mut c = MediaClock::start(100);
+        assert_eq!(c.shown_from(50), Some(0));
+        assert_eq!(c.shown_from(150), Some(50));
+        c.pause(200);
+        assert_eq!(c.shown_from(50), Some(0), "recorded before the pause");
+        assert_eq!(c.shown_from(300), None, "not until it's resumed");
+        c.resume(400);
+        assert_eq!(c.shown_from(300), Some(100));
+        assert_eq!(c.shown_from(450), Some(150));
+
+        // Started paused, for a countdown: nothing before it's resumed.
+        let mut c = MediaClock::start(100);
+        c.pause(100);
+        assert_eq!(c.shown_from(50), None);
+        assert_eq!(c.shown_from(150), None);
+        c.resume(400);
+        assert_eq!(c.shown_from(50), Some(0));
+        assert_eq!(c.shown_from(150), Some(0));
+
+        // Paused again right as it's resumed.
+        c.pause(400);
+        assert_eq!(c.shown_from(150), None);
+        c.resume(500);
+        assert_eq!(c.shown_from(150), Some(0));
     }
 }
