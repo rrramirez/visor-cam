@@ -62,7 +62,7 @@ pub fn entry(dir: &Path) -> Entry {
             .and_then(|m| m.modified())
             .ok(),
         info: project.map(|p| Info {
-            recorded_us: p.recorded_len(),
+            recorded_us: p.duration_us,
             video_us: p.output_duration(),
             markers: p.markers.len(),
         }),

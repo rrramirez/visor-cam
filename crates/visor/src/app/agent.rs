@@ -1053,7 +1053,7 @@ impl App {
         };
         Ok(json!({
             "folder": dir.display().to_string(),
-            "recorded_seconds": seconds(project.recorded_len()),
+            "recorded_seconds": seconds(project.duration_us),
             "kept_seconds": seconds(project.edit.duration()),
             "video_seconds": seconds(project.output_duration()),
             "kept": project.edit.ranges().iter().map(|r| [seconds(r.0), seconds(r.1)]).collect::<Vec<_>>(),
@@ -1869,7 +1869,7 @@ fn added_json(
     json!({
         "folder": dir.display().to_string(),
         "added": added,
-        "recorded_seconds": seconds(project.recorded_len()),
+        "recorded_seconds": seconds(project.duration_us),
         "kept_seconds": seconds(project.edit.duration()),
         "video_seconds": seconds(project.output_duration()),
         "kept": project.edit.ranges().iter().map(|r| [seconds(r.0), seconds(r.1)]).collect::<Vec<_>>(),
@@ -2101,7 +2101,12 @@ mod tests {
                 {"start_seconds": 137.0, "end_seconds": 142.0}
             ])
         );
-        assert_eq!(v["recorded_seconds"], 28.0);
+        // Where recorded time ends: trimming to it keeps all of them.
+        assert_eq!(v["recorded_seconds"], 142.0);
+        let end = time_arg(&v, "recorded_seconds").unwrap();
+        let mut trimmed = p.edit.clone();
+        trimmed.trim_joining(0, end, SLIVER);
+        assert_eq!(trimmed, p.edit);
     }
 
     #[test]

@@ -522,7 +522,7 @@ pub fn recording_json(
     json!({
         "folder": folder,
         "name": p.title,
-        "recorded_seconds": secs(p.recorded_len()),
+        "recorded_seconds": secs(p.duration_us),
         "kept_seconds": secs(p.edit.duration()),
         "video_seconds": secs(p.output_duration()),
         "speed": p.speed(),
@@ -615,7 +615,8 @@ mod tests {
             size: None,
         });
         let v = recording_json(&p, "/r", &[], false);
-        assert_eq!(v["recorded_seconds"], 23.0);
+        assert_eq!(v["recorded_seconds"], 137.0);
+        assert_eq!(v["kept_seconds"], 20.0);
         assert_eq!(v["removed"].as_array().unwrap().len(), 1);
         assert_eq!(v["clips"][3], json!([77.0, 80.0]));
         assert!(bring_back_at(&p, 30 * S).is_err());
