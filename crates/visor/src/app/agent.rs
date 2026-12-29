@@ -861,6 +861,11 @@ impl App {
                 p.ui.set_error(error);
             }
         }
+        // With the panel away, nothing would show or close them. It reopens
+        // them when it comes back.
+        if matches!(*self.session.borrow(), Session::Idle) && !self.panel_visible() {
+            self.release_devices();
+        }
     }
 
     /// Why the camera or mic chosen for an agent's recording isn't open:
