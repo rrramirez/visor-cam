@@ -12,6 +12,7 @@ use visor_core::{Micros, Part, Speed};
 use crate::Resampler;
 use crate::audio_writer::{CHANNELS, SAMPLE_RATE};
 use crate::scale::Scaler;
+use crate::timeline::micros_to_samples;
 
 /// Opens a track for reading. Track files come from project folders that may
 /// not have been made here, so FFmpeg may only read them as local MP4 or
@@ -663,11 +664,16 @@ impl AudioFile {
         Ok(())
     }
 
-    fn next_chunk(&mut self) -> anyhow::Result<Option<(Micros, Vec<f32>)>> {
+    /// The next sound, and where it starts in the file, in samples (at
+    /// 48 kHz, whatever the file's rate).
+    fn next_chunk(&mut self) -> anyhow::Result<Option<(i64, Vec<f32>)>> {
         loop {
             if self.decoder.receive_frame(&mut self.decoded).is_ok() {
                 let pts = self.decoded.timestamp().or(self.decoded.pts()).unwrap_or(0);
-                let at = to_micros(pts, self.time_base);
+                let (num, den) = (self.time_base.0, self.time_base.1.max(1));
+                let at = (pts.max(0) as f64 * f64::from(num) * f64::from(SAMPLE_RATE)
+                    / f64::from(den))
+                .round() as i64;
                 return Ok(Some((at, self.interleave()?)));
             }
             if self.eof {
@@ -754,8 +760,15 @@ pub struct AudioReader {
     spans: Vec<Span>,
     pos: usize,
     file: Option<(usize, AudioFile)>,
+    /// Where the last sound given out ends, in samples of source time, if
+    /// the next goes on from it in the same file.
+    next: Option<i64>,
     duration: Micros,
 }
+
+/// A file's times are off by a few samples (resampling, rounding), so sound
+/// less than this after what's before it goes straight on from it.
+const JITTER: i64 = 480;
 
 // SAFETY: as for VideoReader.
 unsafe impl Send for AudioReader {}
@@ -775,6 +788,7 @@ impl AudioReader {
             spans,
             pos: 0,
             file: Some((0, file)),
+            next: None,
             duration,
         })
     }
@@ -792,6 +806,7 @@ impl AudioReader {
             spans,
             pos: first,
             file: Some((first, file)),
+            next: None,
             duration,
         })
     }
@@ -802,6 +817,7 @@ impl AudioReader {
     }
 
     pub fn seek(&mut self, at: Micros) -> anyhow::Result<()> {
+        self.next = None;
         let i = span_at(&self.spans, at);
         let Some(j) = (i..self.spans.len()).find(|&j| self.spans[j].path.is_some()) else {
             self.pos = self.spans.len();
@@ -828,33 +844,57 @@ impl AudioReader {
     /// The next chunk of samples (interleaved stereo at 48 kHz) and the source
     /// time of its first sample, or `None` at the end.
     pub fn next_chunk(&mut self) -> anyhow::Result<Option<(Micros, Vec<f32>)>> {
+        let chunk = self.next_samples()?;
+        Ok(chunk.map(|(at, samples)| {
+            let us = at as u128 * 1_000_000 / u128::from(SAMPLE_RATE);
+            (us as Micros, samples)
+        }))
+    }
+
+    /// As [`next_chunk`](Self::next_chunk), with where it starts in samples
+    /// of source time. Each part's sound starts and ends exactly where the
+    /// part does, so sound from two parts never overlaps, and what isn't
+    /// given out between two chunks is silent.
+    pub(crate) fn next_samples(&mut self) -> anyhow::Result<Option<(i64, Vec<f32>)>> {
+        let ch = usize::from(CHANNELS);
         while self.pos < self.spans.len() {
             if self.spans[self.pos].path.is_some()
                 && let Some((t, mut chunk)) = self.open_pos()?.next_chunk()?
             {
                 let span = &self.spans[self.pos];
-                let offset = span.offset;
                 // Sound from before the span's start in its file (a
                 // seek lands a little early) isn't the span's.
-                if t < offset {
-                    let skip = (crate::timeline::micros_to_samples(offset - t) as usize
-                        * usize::from(CHANNELS))
-                    .min(chunk.len());
+                let into = t - micros_to_samples(span.offset);
+                if into < 0 {
+                    let skip = (into.unsigned_abs() as usize * ch).min(chunk.len());
                     chunk.drain(..skip);
-                    if chunk.is_empty() {
-                        continue;
-                    }
                 }
-                let at = span.source_time(t);
-                if at < span.end {
-                    if !span.speed.is_normal() {
-                        chunk = spread(&chunk, span.speed);
-                    }
+                if chunk.is_empty() {
+                    continue;
+                }
+                let into = span.speed.source(into.max(0) as u64) as i64;
+                let mut at = micros_to_samples(span.start) + into;
+                if let Some(next) = self.next
+                    && at <= next + JITTER
+                {
+                    at = next;
+                }
+                if !span.speed.is_normal() {
+                    chunk = spread(&chunk, span.speed);
+                }
+                // Nor is what the file has past the span's end.
+                if span.end != Micros::MAX {
+                    let left = (micros_to_samples(span.end) - at).max(0) as usize;
+                    chunk.truncate(left * ch);
+                }
+                if !chunk.is_empty() {
+                    self.next = Some(at + (chunk.len() / ch) as i64);
                     return Ok(Some((at, chunk)));
                 }
             }
             self.pos += 1;
             self.file = None;
+            self.next = None;
         }
         Ok(None)
     }

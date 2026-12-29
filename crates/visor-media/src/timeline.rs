@@ -218,15 +218,14 @@ impl AudioMix {
             while !t.ended
                 && (!t.primed || t.start + ((t.buffer.len() / ch) as i64) < at + len as i64)
             {
-                match t.reader.next_chunk()? {
-                    Some((pts, chunk)) => {
-                        let pos = micros_to_samples(pts);
+                match t.reader.next_samples()? {
+                    Some((pos, chunk)) => {
                         if !t.primed {
                             t.start = pos;
                             t.primed = true;
                         } else {
                             let expected = t.start + (t.buffer.len() / ch) as i64;
-                            if pos > expected + 480 {
+                            if pos > expected {
                                 t.buffer.extend(std::iter::repeat_n(
                                     0.0,
                                     (pos - expected) as usize * ch,
@@ -345,6 +344,85 @@ mod tests {
             read.iter().any(|s| s.abs() > 0.1)
         };
         assert!(loud(2) && !loud(80) && loud(5));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A 440 Hz tone, `secs` long.
+    fn tone(path: &std::path::Path, secs: u64) {
+        let mut w = crate::audio_writer::AudioWriter::create(path).unwrap();
+        for i in 0..secs * 100 {
+            let samples = (0..480)
+                .flat_map(|n| {
+                    let t = (i * 480 + n) as f64 / f64::from(SAMPLE_RATE);
+                    [(0.5 * (t * 440.0 * std::f64::consts::TAU).sin()) as f32; 2]
+                })
+                .collect();
+            let buf = visor_core::AudioBuffer {
+                host_ts: 0,
+                sample_rate: SAMPLE_RATE,
+                channels: CHANNELS,
+                samples,
+            };
+            w.write(&buf, i * 10_000).unwrap();
+        }
+        w.finish(secs * 1_000_000).unwrap();
+    }
+
+    fn part(start: Micros, end: Micros, file: Option<&str>, offset: Micros) -> Part {
+        Part {
+            start,
+            end,
+            file: file.map(Into::into),
+            offset,
+            speed: visor_core::Speed::NORMAL,
+        }
+    }
+
+    #[test]
+    fn a_pieces_sound_ends_where_the_piece_does() {
+        let dir = std::env::temp_dir().join(format!("visor-mix-ends-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        tone(&dir.join("a.m4a"), 10);
+        let mix = |parts: &[Part]| AudioMix::voices(&dir, parts).unwrap();
+        let rate = i64::from(SAMPLE_RATE);
+
+        // One file in 30 pieces, each a whole number of samples but not of
+        // the decoder's chunks: the same as the file read as one.
+        let len = 250_125;
+        let whole = mix(&[part(0, 30 * len, Some("a.m4a"), 0)])
+            .read(0, 7 * rate as usize)
+            .unwrap();
+        let pieces: Vec<Part> = (0..30)
+            .map(|i| part(i * len, (i + 1) * len, Some("a.m4a"), i * len))
+            .collect();
+        let read = mix(&pieces).read(0, 7 * rate as usize).unwrap();
+        let off = read
+            .iter()
+            .zip(&whole)
+            .position(|(a, b)| (a - b).abs() > 0.01);
+        assert_eq!(off, None);
+
+        // A take whose file goes on past it, before one with no sound, and
+        // before one whose sound starts a few ms in.
+        for next in [None, Some("b.m4a")] {
+            if next.is_some() {
+                tone(&dir.join("b.m4a"), 1);
+            }
+            let end = 1_003_000;
+            let mut parts = vec![part(0, end, Some("a.m4a"), 0)];
+            parts.push(part(end, end + 5_000, None, 0));
+            parts.push(part(end + 5_000, 3_000_000, next, 0));
+            let mut mix = mix(&parts);
+            let read = mix.read(0, 2 * rate as usize).unwrap();
+            let from = micros_to_samples(end) as usize * 2;
+            let to = micros_to_samples(end + 5_000) as usize * 2;
+            assert!(read[from - 200..from].iter().any(|s| s.abs() > 0.3));
+            assert!(read[from..to].iter().all(|s| *s == 0.0), "{next:?}");
+            assert_eq!(
+                read[to..to + 9_600].iter().any(|s| s.abs() > 0.3),
+                next.is_some()
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -42,10 +42,14 @@ frames (10 ms).
 read it, so they sound the same. It splits the video into *runs* of one tempo: the clip's speed
 times the whole video's for what was recorded, and that divided by the piece's `speed` for a
 voice. So a voice plays at normal speed over the clip as it was when it was recorded, and
-follows if the clip's speed changes afterwards. Each run is stretched with the pitch kept
+follows if the clip's speed changes afterwards. What plays without a break in a
+file (a clip only split, a voice going on into the next clip) goes on in the sound without one:
+`voice_time` lays the voice files out whole, one after the other, rather than by source time.
+Each run is stretched with the pitch kept
 (`tempo.rs`, FFmpeg's `atempo`, chained outside 0.5–2) and fills exactly the samples between its
 start and the next one's, both worked out from the edit, so sound can't drift from the picture
-over many clips; runs fade into each other over 10 ms, so there's no click. *Remove pauses* (`dead_time::find`), the
+over many clips; runs fade into each other over 10 ms, so there's no click. Clips at 1× that a
+cut separates share a run, and play straight one after the other. *Remove pauses* (`dead_time::find`), the
 timeline's waveform and `Project::has_sound` (which shows the export's sound options) count
 voices too, so a narrated stretch over a still, silent video isn't a pause.
 
@@ -135,6 +139,9 @@ can't record voiceovers.
   borrowed".
 - A device the recorder panel already has open is shared (`App::shared_mic`,
   `shared_camera`) rather than opened twice, which may fail.
+- A decoder gives sound in chunks of 1,024 samples, which don't end where a part does.
+  `AudioReader::next_samples` cuts each part's sound to the sample, or it would push what comes
+  after it later (more with every piece), and a take's last sound would be heard in what follows.
 - Reading past a track's last sound (a voiceover's end, a take without a mic): the reader has
   ended with nothing read, and `AudioMix::read` has to seek again when asked for something
   earlier, as moved clips and the player do.

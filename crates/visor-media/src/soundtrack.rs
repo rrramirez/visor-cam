@@ -6,7 +6,8 @@
 //! A run fills exactly the samples from where it starts to where the next
 //! one does, both worked out from the edit, so however many there are the
 //! sound never drifts from the picture; and one fades into the next, so
-//! there's no click between them.
+//! there's no click between them. Clips at normal speed share a run: what was
+//! cut from between them is a straight cut in the sound too.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -275,17 +276,15 @@ fn fill(mix: &mut AudioMix, run: &Run, now: &mut Now, n: usize) -> anyhow::Resul
 }
 
 /// A stretch of a clip on its way into a run: what plays, in a layer's own
-/// time, when in the video (output time), and how much faster than it was.
-struct Stretch<'a> {
+/// time, when it ends in the video (output time; it starts where the one
+/// before it ends), and how much faster it plays than it was.
+struct Stretch {
     from: Micros,
     to: Micros,
-    start: Micros,
     end: Micros,
     rate: f64,
     /// Nothing about it is sped up.
     normal: bool,
-    /// The voiceover file it plays, and from when to when in it.
-    file: Option<(&'a str, Micros, Micros)>,
 }
 
 /// The runs of `edit` played at `speed`, over a layer (see [`Layer`]).
@@ -295,37 +294,52 @@ fn runs(edit: &EditList, speed: f64, voices: Option<&[Voice]>) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
     let mut last: Option<Stretch> = None;
     for s in stretches(edit, voices) {
-        let (start, end) = (sample_at(s.start, speed), sample_at(s.end, speed));
-        let from = micros_to_samples(s.from);
-        let piece = (from, micros_to_samples(s.to) - from);
-        if end <= start || piece.1 <= 0 {
+        // To the microsecond or two a voiceover's times are rounded by.
+        let follows = last.as_ref().is_some_and(|l| l.to.abs_diff(s.from) <= 2);
+        let joins = last
+            .as_ref()
+            .is_some_and(|l| l.rate == s.rate && (follows || (l.normal && s.normal)));
+        let before = runs.last();
+        // Straight on from what's before it, to the sample.
+        let from = match before.and_then(|r| r.pieces.last()) {
+            Some((start, len)) if follows => start + len,
+            _ => micros_to_samples(s.from),
+        };
+        let tempo = s.rate * speed;
+        // From where the last ends, if one too short to hear was left out
+        // between them.
+        let (start, read) = match before {
+            Some(r) if joins => (r.start, r.pieces.iter().map(|p| p.1).sum()),
+            r => (r.map_or(0, |r| r.end), 0),
+        };
+        let end = sample_at(s.end, speed);
+        // Rounding each piece must not add up. At a clip's normal speed, as
+        // much sound as the run takes by then; else up to where the piece
+        // ends, and stretching takes up the sample's difference.
+        let len = if s.rate == 1.0 {
+            ((end - start) as f64 * tempo).round() as i64 - read
+        } else {
+            micros_to_samples(s.to) - from
+        };
+        if end <= before.map_or(0, |r| r.end) || len <= 0 {
             continue;
         }
-        let goes_on = last.as_ref().is_some_and(|l| {
-            let in_file = match (l.file, s.file) {
-                (Some((a, _, end)), Some((b, start, _))) => a == b && end.abs_diff(start) <= 2,
-                _ => false,
-            };
-            l.rate == s.rate && (l.to == s.from || in_file || (l.normal && s.normal))
-        });
         match runs.last_mut() {
-            Some(run) if goes_on => {
+            Some(run) if joins => {
                 run.end = end;
-                run.pieces.push(piece);
+                run.pieces.push((from, len));
             }
-            _ => {
-                if let (Some(run), Some(l)) = (runs.last_mut(), &last) {
-                    run.goes_on = l.to == s.from;
+            before => {
+                if let Some(run) = before {
+                    run.goes_on = follows;
                 }
                 runs.push(Run {
-                    // From where the last ends, if one too short to hear
-                    // was left out between them.
-                    start: runs.last().map_or(0, |r| r.end),
+                    start,
                     end,
-                    tempo: s.rate * speed,
-                    pieces: vec![piece],
+                    tempo,
+                    pieces: vec![(from, len)],
                     goes_on: false,
-                })
+                });
             }
         }
         last = Some(s);
@@ -333,7 +347,7 @@ fn runs(edit: &EditList, speed: f64, voices: Option<&[Voice]>) -> Vec<Run> {
     runs
 }
 
-fn stretches<'a>(edit: &EditList, voices: Option<&'a [Voice]>) -> Vec<Stretch<'a>> {
+fn stretches(edit: &EditList, voices: Option<&[Voice]>) -> Vec<Stretch> {
     let mut out = Vec::new();
     for (i, r) in edit.ranges().iter().enumerate() {
         let speed = edit.clip_speed(i);
@@ -342,11 +356,9 @@ fn stretches<'a>(edit: &EditList, voices: Option<&'a [Voice]>) -> Vec<Stretch<'a
             out.push(Stretch {
                 from: r.0,
                 to: r.1,
-                start: plays(r.0),
                 end: plays(r.1),
                 rate: speed.value(),
                 normal: speed.is_normal(),
-                file: None,
             });
             continue;
         };
@@ -359,14 +371,9 @@ fn stretches<'a>(edit: &EditList, voices: Option<&'a [Voice]>) -> Vec<Stretch<'a
             out.push(Stretch {
                 from: v.at + from,
                 to: v.at + to,
-                start: plays(a),
                 end: plays(b),
                 rate: speed.value() / v.speed.value(),
                 normal: speed.is_normal() && v.speed.is_normal(),
-                file: v
-                    .file
-                    .as_deref()
-                    .map(|f| (f, v.offset + from, v.offset + to)),
             });
         }
     }
@@ -380,35 +387,56 @@ struct Voice {
     end: Micros,
     at: Micros,
     speed: Speed,
-    file: Option<String>,
-    offset: Micros,
 }
 
-/// The voiceovers' track in a time of its own, in which its files play as
-/// they were recorded: a second of voice is a second, though the clip under
-/// it was sped up then and it covers two of the recording. Stretching it
-/// from there to the video changes it once, or not at all.
+/// The voiceovers' track in a time of its own, in which its files play whole,
+/// as they were recorded, one after the other: a second of voice is a second,
+/// though the clip under it was sped up then and it covers two of the
+/// recording. Stretching it from there to the video changes it once, or not at
+/// all, and a voice recorded across several clips goes on from one to the next
+/// without a seam. Silence, where there's no voice, comes last.
 fn voice_time(parts: &[Part]) -> (Vec<Part>, Vec<Voice>) {
-    let (mut own, mut voices) = (Vec::new(), Vec::new());
-    let mut at = 0;
+    let len = |p: &Part| p.speed.played(p.end - p.start);
+    // Each file, and how much of it plays, the silence as one too.
+    let mut files: Vec<(Option<&str>, Micros)> = Vec::new();
     for p in parts {
-        voices.push(Voice {
-            start: p.start,
-            end: p.end,
-            at,
-            speed: p.speed,
-            file: p.file.clone(),
-            offset: p.offset,
-        });
-        let end = at + p.speed.played(p.end - p.start);
-        own.push(Part {
-            start: at,
-            end,
-            speed: Speed::NORMAL,
-            ..p.clone()
-        });
-        at = end;
+        let end = if p.file.is_some() { p.offset } else { 0 } + len(p);
+        match files.iter_mut().find(|(f, _)| *f == p.file.as_deref()) {
+            Some((_, to)) => *to = end.max(*to),
+            None => files.push((p.file.as_deref(), end)),
+        }
     }
+    files.sort_by_key(|(f, _)| f.is_none());
+    let mut at = 0;
+    let own: Vec<Part> = files
+        .into_iter()
+        .map(|(file, len)| {
+            let start = at;
+            // From a whole second, which is a whole sample, and with some
+            // of what comes after the last of it to fade out.
+            at += (len.div_ceil(1_000_000) + 1) * 1_000_000;
+            Part {
+                start,
+                end: at,
+                file: file.map(Into::into),
+                offset: 0,
+                speed: Speed::NORMAL,
+            }
+        })
+        .collect();
+    let voices = parts
+        .iter()
+        .map(|p| {
+            let file = own.iter().find(|o| o.file == p.file);
+            let into = if p.file.is_some() { p.offset } else { 0 };
+            Voice {
+                start: p.start,
+                end: p.end,
+                at: file.map_or(0, |o| o.start) + into,
+                speed: p.speed,
+            }
+        })
+        .collect();
     (own, voices)
 }
 
@@ -683,6 +711,88 @@ mod tests {
         let mut sound = Soundtrack::open(&dir, &p).unwrap().unwrap();
         assert_eq!(sound.total(), 2 * RATE);
         assert!(sound.read(0, 2 * RATE as usize).unwrap() == want);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_voiceover_over_many_clips_stays_whole_and_in_step() {
+        let dir = dir("voice-pieces");
+        write(&dir.join("voice-1.m4a"), 12.0, 440.0, |_| 0.5);
+        // Quiet but for a beep near its end.
+        write(&dir.join("voice-2.m4a"), 12.0, 1_000.0, |t| {
+            if (9.5..9.7).contains(&t) { 0.5 } else { 0.0 }
+        });
+        let beeps = |sound: &[f32]| {
+            let i = sound.iter().position(|s| s.abs() > 0.1).unwrap();
+            i as f64 / RATE as f64
+        };
+        // 30 clips, no edge on a sample or a decoder's chunk; the second
+        // way, played in another order than recorded and with gaps between.
+        let len = 333_357;
+        for moved in [false, true] {
+            let mut p = Project::new("Demo", "", 31 * len);
+            for i in 1..31 {
+                p.edit.split(i * len);
+            }
+            if moved {
+                for i in 0..30 {
+                    p.edit.move_clip(30, i);
+                }
+                p.edit.cut(3 * len, 3 * len + 100_003);
+            }
+            let pieces: Vec<_> = p
+                .edit
+                .play_span(p.edit.ranges()[0].0, 11 * S)
+                .into_iter()
+                .map(|(r, file_us)| VoicePiece {
+                    start_us: r.0,
+                    end_us: r.1,
+                    file_us,
+                    speed: Speed::NORMAL,
+                })
+                .collect();
+            assert!(pieces.len() > 28);
+            let voice = |file: &str| Voiceover {
+                pieces: pieces.clone(),
+                voice: Some(file.into()),
+                camera: None,
+                clip_sound: 0.25,
+            };
+            for speed in [1.0, 2.0] {
+                for i in 0..p.edit.ranges().len() {
+                    p.edit.set_clip_speed(i, Speed::nearest(speed));
+                }
+                p.voiceovers = vec![voice("voice-1.m4a")];
+                let out = read_all(&mut Soundtrack::open(&dir, &p).unwrap().unwrap());
+                let body = &out[at(0.1)..at(9.9 / speed)];
+                let (i, step) = body
+                    .windows(2)
+                    .map(|w| (w[1] - w[0]).abs())
+                    .enumerate()
+                    .fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
+                // The tone's own steepest is 0.029.
+                let limit = if speed == 1.0 { 0.032 } else { 0.045 };
+                assert!(step < limit, "{speed}×, moved {moved}: {step} at {i}");
+
+                p.voiceovers = vec![voice("voice-2.m4a")];
+                let out = read_all(&mut Soundtrack::open(&dir, &p).unwrap().unwrap());
+                // As when it's over one clip, in one piece.
+                let mut one = Project::new("Demo", "", 12 * S);
+                one.edit.set_clip_speed(0, Speed::nearest(speed));
+                one.voiceovers = vec![Voiceover {
+                    pieces: vec![VoicePiece {
+                        start_us: 0,
+                        end_us: 11 * S,
+                        file_us: 0,
+                        speed: Speed::NORMAL,
+                    }],
+                    ..voice("voice-2.m4a")
+                }];
+                let whole = read_all(&mut Soundtrack::open(&dir, &one).unwrap().unwrap());
+                let late = beeps(&out) - beeps(&whole);
+                assert!(late.abs() < 0.001, "{speed}×, moved {moved}: {late} s late");
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
