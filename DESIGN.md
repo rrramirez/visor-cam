@@ -256,8 +256,6 @@ their permissions across updates.
 ## Known limitations and next steps
 
 - Windows and Linux backends need testing on real machines.
-- AV1 export links Homebrew's SVT-AV1 dylib (3 MB; Homebrew ships no static
-  build). SVT-AV1 could be built statically with `cmake`.
 - App capture on Windows and Linux records one window, not every window of
   the app.
 - Linux per-app audio links PipeWire nodes outside the portal, which needs
