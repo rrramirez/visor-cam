@@ -42,6 +42,15 @@ pub(super) struct Section {
 /// and the project and transcript as they now are.
 pub type TranscribeReply = Box<dyn FnOnce(Result<(PathBuf, Project, Transcript), String>)>;
 
+impl Section {
+    /// It's saved: it doesn't say any more that it couldn't be.
+    fn saved(&mut self) {
+        if self.note.starts_with(NOT_SAVED) {
+            self.note.clear();
+        }
+    }
+}
+
 /// What the section's buttons offer, as its `tr-stage` names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -53,6 +62,7 @@ enum Stage {
     Running = 3,
 }
 
+const NOT_SAVED: &str = "Couldn't save the transcript";
 const OTHER_MODEL: &str = "The other speech model is being downloaded. Try again once it's here.";
 
 /// `chosen` after clicking row `i`: with ⇧, everything from the row last
@@ -668,6 +678,8 @@ impl EditorWindow {
     /// Before something new goes in at the recording's end: what was said in
     /// an addition undone there can't come back.
     pub(super) fn forget_undone_lines(&self) {
+        // The line being corrected is known by its place among them all.
+        self.finish_correcting();
         let end = self.project.borrow().duration_us;
         self.transcript.borrow_mut().forget_after(end);
     }
@@ -678,16 +690,18 @@ impl EditorWindow {
         let project = self.project.borrow();
         let kept = self.transcript.borrow().kept(&project);
         if kept == *self.saved_transcript.borrow() {
+            self.section.borrow_mut().saved();
             return Ok(());
         }
         match kept.save(&self.dir, &project) {
             Ok(()) => {
                 *self.saved_transcript.borrow_mut() = kept;
+                self.section.borrow_mut().saved();
                 Ok(())
             }
             Err(e) => {
                 tracing::error!("saving the transcript failed: {e}");
-                let why = format!("Couldn't save the transcript: {e}");
+                let why = format!("{NOT_SAVED}: {e}");
                 self.section.borrow_mut().note = why.clone();
                 *self.save_error.borrow_mut() = Some(e.to_string());
                 Err(why)
@@ -739,6 +753,19 @@ mod tests {
         assert_eq!(playing_at(&placed, 6 * S + 1), Some(2));
         assert_eq!(playing_at(&placed, 9 * S), None);
         assert_eq!(playing_at(&[], 0), None);
+    }
+
+    #[test]
+    fn only_a_failed_save_is_forgotten_once_saved() {
+        let mut s = Section {
+            note: format!("{NOT_SAVED}: disk full"),
+            ..Section::default()
+        };
+        s.saved();
+        assert_eq!(s.note, "");
+        s.note = OTHER_MODEL.into();
+        s.saved();
+        assert_eq!(s.note, OTHER_MODEL);
     }
 
     #[test]
