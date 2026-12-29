@@ -5,7 +5,7 @@
 //! is.
 
 use crate::edit::{EditList, Range, Removed};
-use crate::project::{Part, Project, TrackKind};
+use crate::project::{Blur, Part, Project, TrackKind};
 use crate::{Layout, Micros};
 
 /// How long an image shows when it's added.
@@ -53,8 +53,12 @@ impl Project {
 
     /// What the clips show of the image with footage `still`, in order.
     fn shown_of(&self, still: Range) -> Vec<Range> {
-        let mut shown: Vec<Range> = self
-            .edit
+        Self::shown_in(&self.edit, still)
+    }
+
+    /// Likewise the clips of `edit`.
+    fn shown_in(edit: &EditList, still: Range) -> Vec<Range> {
+        let mut shown: Vec<Range> = edit
             .ranges()
             .iter()
             .map(|r| Range(r.0.max(still.0), r.1.min(still.1)))
@@ -182,6 +186,41 @@ impl Project {
         }
         edit.insert(Range(at, self.duration_us), None);
         edit
+    }
+
+    /// The blurs as they're to be once the edit is `after`: what an image
+    /// shows is the same picture however long it does, so a blur that lasts
+    /// to the edge of what it shows (within a frame) goes on over what's
+    /// shown past that edge. Of an image shown again after being deleted,
+    /// any blur over it does, as where it showed isn't known any more.
+    pub fn carried_blurs(&self, after: &EditList) -> Vec<Blur> {
+        let mut blurs = self.blurs.clone();
+        let fps = self.tracks.screen.as_ref().and_then(|t| t.fps);
+        let frame = 1_000_000 / Micros::from(fps.unwrap_or(30).max(1));
+        for still in self.stills() {
+            let shown = Self::shown_in(&self.edit, still);
+            for new in Self::shown_in(after, still)
+                .into_iter()
+                .flat_map(|r| without(r, &shown))
+            {
+                let after_shown = shown.iter().any(|s| s.1 == new.0);
+                let before_shown = shown.iter().any(|s| s.0 == new.1);
+                for b in &mut blurs {
+                    let over = b.start_us < still.1 && b.end_us > still.0;
+                    // Next to nothing that showed: as if all of it had.
+                    let apart = over && !after_shown && !before_shown;
+                    let from_before =
+                        after_shown && b.start_us < new.0 && b.end_us + frame >= new.0;
+                    let from_after =
+                        before_shown && b.end_us > new.1 && b.start_us <= new.1 + frame;
+                    if apart || from_before || from_after {
+                        b.start_us = b.start_us.min(new.0);
+                        b.end_us = b.end_us.max(new.1);
+                    }
+                }
+            }
+        }
+        blurs
     }
 
     /// Whether [`restored`](Self::restored) would change anything.
@@ -459,5 +498,102 @@ mod tests {
                 (20 * S, 30 * S, "mic-3.m4a".to_string(), 0)
             ]
         );
+    }
+
+    /// `demo` with an area blurred over each of `times`.
+    fn blurred(times: &[Range]) -> Project {
+        let mut p = demo(None);
+        p.blurs = times
+            .iter()
+            .map(|r| Blur {
+                start_us: r.0,
+                end_us: r.1,
+                x: 0.1,
+                y: 0.1,
+                width: 0.5,
+                height: 0.5,
+            })
+            .collect();
+        p
+    }
+
+    fn times(blurs: &[Blur]) -> Vec<Range> {
+        blurs.iter().map(|b| Range(b.start_us, b.end_us)).collect()
+    }
+
+    /// Makes `p`'s edit `after`, its blurs going on as they're to.
+    fn change(p: &mut Project, after: EditList) {
+        p.blurs = p.carried_blurs(&after);
+        p.edit = after;
+    }
+
+    fn drag(p: &mut Project, end: bool, t: Micros) {
+        let after = p.with_clip_edge_moved(1, end, t).unwrap();
+        change(p, after);
+    }
+
+    #[test]
+    fn a_blur_to_an_images_edge_goes_on_as_far_as_the_image_does() {
+        // Over all it shows, to less than a frame before its end, and over
+        // a part in the middle, which stays where it is.
+        let near = Range(78 * S, 80 * S - 20_000);
+        let middle = Range(78 * S, 79 * S);
+        let mut p = blurred(&[SHOWN, near, middle]);
+        drag(&mut p, true, 90 * S);
+        let (all, near) = (Range(77 * S, 90 * S), Range(78 * S, 90 * S));
+        assert_eq!(times(&p.blurs), [all, near, middle]);
+        drag(&mut p, false, 70 * S);
+        assert_eq!(times(&p.blurs), [Range(70 * S, 90 * S), near, middle]);
+        // Shorter, the blurs stay; longer again, they still cover it.
+        drag(&mut p, true, 78 * S + S / 2);
+        assert_eq!(times(&p.blurs), [Range(70 * S, 90 * S), near, middle]);
+        drag(&mut p, true, 100 * S);
+        assert_eq!(times(&p.blurs)[0], Range(70 * S, 100 * S));
+        assert_eq!(times(&p.blurs)[1], Range(78 * S, 100 * S));
+        // At the edge then, so over what's shown again too.
+        assert_eq!(times(&p.blurs)[2], Range(78 * S, 100 * S));
+    }
+
+    #[test]
+    fn a_blur_covers_what_comes_back_of_an_image() {
+        // Its middle deleted, and what's before that blurred.
+        let mut p = blurred(&[Range(77 * S, 78 * S)]);
+        p.edit.cut(78 * S, 80 * S);
+        p.edit.insert(Range(79 * S, 80 * S), None);
+        let after = p.restored();
+        change(&mut p, after);
+        assert_eq!(p.edit.duration(), 23 * S);
+        // What comes back is blurred; what showed unblurred still does.
+        assert_eq!(times(&p.blurs), [Range(77 * S, 79 * S)]);
+
+        // Moved along its footage and blurred, then deleted: it comes back
+        // showing another part.
+        let mut p = blurred(&[]);
+        drag(&mut p, false, 60 * S);
+        drag(&mut p, true, 63 * S);
+        p.blurs = blurred(&[Range(60 * S, 63 * S)]).blurs;
+        let mut gone = p.edit.clone();
+        gone.cut(20 * S, p.duration_us);
+        change(&mut p, gone);
+        assert_eq!(times(&p.blurs), [Range(60 * S, 63 * S)]);
+        let back = p.bring_back(SHOWN).unwrap();
+        change(&mut p, back);
+        assert_eq!(times(&p.blurs), [Range(60 * S, 80 * S)]);
+    }
+
+    #[test]
+    fn a_blur_next_to_an_image_stays_as_it_is() {
+        // Over the recorded part before the image only, and over that and
+        // the whole image.
+        let mut p = blurred(&[Range(0, 20 * S), Range(5 * S, 80 * S)]);
+        drag(&mut p, false, 60 * S);
+        drag(&mut p, true, 90 * S);
+        assert_eq!(times(&p.blurs), [Range(0, 20 * S), Range(5 * S, 90 * S)]);
+        // Recorded footage shown again isn't one picture: nothing goes on.
+        let mut p = blurred(&[Range(0, 5 * S)]);
+        p.edit.cut(5 * S, 20 * S);
+        let after = p.restored();
+        change(&mut p, after);
+        assert_eq!(times(&p.blurs), [Range(0, 5 * S)]);
     }
 }

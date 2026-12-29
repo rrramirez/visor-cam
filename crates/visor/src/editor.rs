@@ -109,6 +109,9 @@ struct AddJob {
 /// were.
 enum Step {
     Edit(EditList),
+    /// The edit and the blurs that changed with it (over an image made to
+    /// show for longer).
+    EditAndBlurs(EditList, Vec<Blur>),
     Markers(Vec<Marker>),
     Blurs(Vec<Blur>),
     /// Recordings or videos added: undoing takes them out (to redo).
@@ -117,6 +120,46 @@ enum Step {
     /// second one does (or last), taken out (to undo), to put back.
     TakenOut(Micros, Option<Micros>, Addition),
     Voiceovers(Vec<visor_core::Voiceover>),
+}
+
+impl Step {
+    /// The edit and the blurs it goes back to, if it does to one.
+    fn edit_and_blurs(&mut self) -> (Option<&mut EditList>, Option<&mut Vec<Blur>>) {
+        match self {
+            Step::Edit(edit) => (Some(edit), None),
+            Step::EditAndBlurs(edit, blurs) => (Some(edit), Some(blurs)),
+            Step::Blurs(blurs) => (None, Some(blurs)),
+            _ => (None, None),
+        }
+    }
+}
+
+/// The step back from `project`'s edit and blurs, as they change to
+/// `blurs` with the edit.
+fn edit_step(project: &Project, blurs: &[Blur]) -> Step {
+    let edit = project.edit.clone();
+    if project.blurs == blurs {
+        Step::Edit(edit)
+    } else {
+        Step::EditAndBlurs(edit, project.blurs.clone())
+    }
+}
+
+/// Makes the last step, an edit's, part of the edit's before it: going back
+/// then goes back to what that one does.
+fn merge_edit_steps(steps: &mut Vec<Step>) {
+    let [.., before @ (Step::Edit(_) | Step::EditAndBlurs(..)), last] = steps.as_mut_slice() else {
+        return;
+    };
+    let blurs = match last {
+        Step::Edit(_) => None,
+        Step::EditAndBlurs(_, blurs) => Some(std::mem::take(blurs)),
+        _ => return,
+    };
+    if let (Step::Edit(edit), Some(blurs)) = (&mut *before, blurs) {
+        *before = Step::EditAndBlurs(std::mem::take(edit), blurs);
+    }
+    steps.pop();
 }
 
 /// An addition that can be undone.
@@ -146,15 +189,17 @@ fn add_take_to_steps(
     place: Option<Micros>,
 ) {
     for step in steps {
-        match step {
-            Step::Edit(edit) => edit.insert(clip, place),
-            Step::Markers(m) => {
-                visor_core::project::keep_before(m, clip.0);
-                m.extend(markers.iter().cloned());
-                m.sort_by_key(|m| m.at_us);
-            }
-            Step::Blurs(b) => visor_core::project::carry_blurs(b, recorded_end, clip),
-            Step::Added(_) | Step::TakenOut(..) | Step::Voiceovers(_) => {}
+        let (edit, blurs) = step.edit_and_blurs();
+        if let Some(edit) = edit {
+            edit.insert(clip, place);
+        }
+        if let Some(b) = blurs {
+            visor_core::project::carry_blurs(b, recorded_end, clip);
+        }
+        if let Step::Markers(m) = step {
+            visor_core::project::keep_before(m, clip.0);
+            m.extend(markers.iter().cloned());
+            m.sort_by_key(|m| m.at_us);
         }
     }
 }
@@ -174,11 +219,19 @@ fn add_to_steps(
 ) -> Vec<EditList> {
     let mut before = Vec::new();
     for step in steps {
+        let (edit, blurs) = step.edit_and_blurs();
+        if let Some(edit) = edit {
+            before.push(edit.clone());
+            edit.insert_edit(&part.edit, at, place);
+        }
+        if let Some(b) = blurs {
+            b.extend(part.blurs.iter().map(|x| Blur {
+                start_us: at + x.start_us,
+                end_us: at + x.end_us,
+                ..x.clone()
+            }));
+        }
         match step {
-            Step::Edit(edit) => {
-                before.push(edit.clone());
-                edit.insert_edit(&part.edit, at, place);
-            }
             Step::Markers(m) => {
                 // As `Project::add` keeps one at the end before it.
                 visor_core::project::keep_before(m, at);
@@ -188,13 +241,8 @@ fn add_to_steps(
                 }));
                 m.sort_by_key(|m| m.at_us);
             }
-            Step::Blurs(b) => b.extend(part.blurs.iter().map(|x| Blur {
-                start_us: at + x.start_us,
-                end_us: at + x.end_us,
-                ..x.clone()
-            })),
             Step::Voiceovers(v) => v.extend(part.voiceovers.iter().map(|x| x.clone().later(at))),
-            Step::Added(_) | Step::TakenOut(..) => {}
+            _ => {}
         }
     }
     before
@@ -206,18 +254,21 @@ fn add_to_steps(
 fn strip_from_steps(steps: &mut [Step], at: Micros, before: Vec<EditList>) {
     let mut before = before.into_iter();
     for step in steps {
-        match step {
-            Step::Edit(edit) => {
-                // The steps below an addition don't change until it's
-                // undone, so there's one for each.
-                if let Some(before) = before.next() {
-                    *edit = before;
-                }
+        let (edit, blurs) = step.edit_and_blurs();
+        if let Some(edit) = edit {
+            // The steps below an addition don't change until it's undone,
+            // so there's one for each.
+            if let Some(before) = before.next() {
+                *edit = before;
             }
+        }
+        if let Some(b) = blurs {
+            b.retain(|b| b.start_us < at);
+        }
+        match step {
             Step::Markers(m) => m.retain(|m| m.at_us < at),
-            Step::Blurs(b) => b.retain(|b| b.start_us < at),
             Step::Voiceovers(v) => v.retain(|v| !v.is_from(at)),
-            Step::Added(_) | Step::TakenOut(..) => {}
+            _ => {}
         }
     }
 }
@@ -710,6 +761,11 @@ impl EditorWindow {
             if let Some((edit, at, shown)) = e.clip_edge_moved(index, end, t) {
                 let stopped = if end { t > at } else { t < at };
                 e.show_image_drag(index, &edit, stopped);
+                // Never what's blurred in an image without its blur.
+                if !e.project.borrow().stills().is_empty() {
+                    let blurs = e.project.borrow().carried_blurs(&edit);
+                    e.control().set_blurs(blurs);
+                }
                 e.control().preview(shown);
             }
         });
@@ -758,6 +814,7 @@ impl EditorWindow {
         });
         // Back from a preview, which may be inside a cut, to a kept frame.
         on!(on_drag_ended, |e| {
+            e.show_blurs_as_saved();
             let pos = e.player.borrow().position();
             e.control().seek(pos);
         });
@@ -1433,12 +1490,13 @@ impl EditorWindow {
         // Not moved: back from the drag's preview to where it was.
         let Some((_, t, shown)) = moved.filter(|(edit, ..)| self.project.borrow().edit == *edit)
         else {
+            self.show_blurs_as_saved();
             let pos = self.player.borrow().position();
             self.control().seek(pos);
             return;
         };
         if merge && self.undo.borrow().len() > steps {
-            self.undo.borrow_mut().pop();
+            merge_edit_steps(&mut self.undo.borrow_mut());
         }
         // Still picked where it now is, unless its clip went away.
         self.pick_edge(Some((end, t)));
@@ -1563,8 +1621,11 @@ impl EditorWindow {
                 .set_kept_label("That would remove everything; nothing changed.".into());
             return false;
         }
-        self.undo.borrow_mut().push(Step::Edit(before));
+        let blurs = self.project.borrow().carried_blurs(&after);
+        let step = edit_step(&self.project.borrow(), &blurs);
+        self.undo.borrow_mut().push(step);
         self.redo.borrow_mut().clear();
+        self.project.borrow_mut().blurs = blurs;
         self.set_edit(after);
         self.ui.set_sel_start(-1.0);
         self.ui.set_sel_end(-1.0);
@@ -1584,6 +1645,12 @@ impl EditorWindow {
             Step::Edit(edit) => {
                 to.borrow_mut()
                     .push(Step::Edit(self.project.borrow().edit.clone()));
+                self.set_edit(edit);
+            }
+            Step::EditAndBlurs(edit, blurs) => {
+                let step = edit_step(&self.project.borrow(), &blurs);
+                to.borrow_mut().push(step);
+                self.project.borrow_mut().blurs = blurs;
                 self.set_edit(edit);
             }
             Step::Markers(markers) => {
@@ -1947,8 +2014,18 @@ impl EditorWindow {
         self.ui.set_sel_start(-1.0);
         self.ui.set_sel_end(-1.0);
         self.control().set_edit(edit);
+        self.show_blurs_as_saved();
         self.save();
         self.refresh_edit_ui();
+    }
+
+    /// Shows the project's blurs in the preview: they may have changed with
+    /// the edit, or gone on over an image whose edge was being dragged.
+    fn show_blurs_as_saved(&self) {
+        let project = self.project.borrow();
+        if !project.stills().is_empty() {
+            self.control().set_blurs(project.blurs.clone());
+        }
     }
 
     fn save(&self) {
@@ -3481,6 +3558,64 @@ mod tests {
             panic!()
         };
         assert_eq!(m.iter().map(|m| m.at_us).collect::<Vec<_>>(), [19, 20]);
+    }
+
+    #[test]
+    fn an_images_blur_goes_on_in_the_same_step_as_its_edge() {
+        let mut p = with_image();
+        let still = p.stills()[0];
+        let shown = p.edit.ranges().iter().position(|r| r.0 >= still.0).unwrap();
+        let clip = p.edit.ranges()[shown];
+        p.blurs = vec![Blur {
+            start_us: clip.0,
+            end_us: clip.1,
+            x: 0.0,
+            y: 0.0,
+            width: 0.5,
+            height: 0.5,
+        }];
+        let start = p.clone();
+        // Held down: shorter by a frame, then longer, twice.
+        let mut steps = Vec::new();
+        for by in [-1i64, 5, 9] {
+            let to = clip.1.saturating_add_signed(by * 100_000);
+            let after = p.with_clip_edge_moved(shown, true, to).unwrap();
+            let blurs = p.carried_blurs(&after);
+            steps.push(edit_step(&p, &blurs));
+            if steps.len() > 1 {
+                merge_edit_steps(&mut steps);
+            }
+            p.blurs = blurs;
+            p.edit = after;
+            assert_eq!(steps.len(), 1);
+            assert!(p.blurs[0].end_us >= to);
+        }
+        // One step back to how both were.
+        let Step::EditAndBlurs(edit, blurs) = &steps[0] else {
+            panic!()
+        };
+        assert_eq!(*edit, start.edit);
+        assert_eq!(*blurs, start.blurs);
+
+        // Something added later goes in and out of both.
+        let mut part = with_image();
+        let part = part.take_addition(still.0);
+        let mut steps = vec![Step::EditAndBlurs(start.edit.clone(), start.blurs.clone())];
+        let were = add_to_steps(&mut steps, p.duration_us, &part, None);
+        let Step::EditAndBlurs(edit, _) = &steps[0] else {
+            panic!()
+        };
+        assert_eq!(edit.ranges().len(), start.edit.ranges().len() + 1);
+        strip_from_steps(&mut steps, p.duration_us, were);
+        let Step::EditAndBlurs(edit, blurs) = &steps[0] else {
+            panic!()
+        };
+        assert_eq!((edit, blurs), (&start.edit, &start.blurs));
+
+        // Not merged into a step that isn't an edit's.
+        let mut steps = vec![Step::Markers(Vec::new()), Step::Edit(start.edit)];
+        merge_edit_steps(&mut steps);
+        assert_eq!(steps.len(), 2);
     }
 
     #[test]

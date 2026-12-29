@@ -1045,6 +1045,7 @@ impl App {
             Some(editor) => editor.apply_agent_edit(edit)?,
             None => {
                 let mut project = current;
+                project.blurs = project.carried_blurs(&edit);
                 project.edit = edit;
                 project.save(&dir).map_err(|e| e.to_string())?;
                 project
@@ -1083,6 +1084,7 @@ impl App {
                 let mut deleted_voiceovers = false;
                 let renamed = match change {
                     Change::Edit(edit) => {
+                        p.blurs = p.carried_blurs(&edit);
                         p.edit = edit;
                         false
                     }
