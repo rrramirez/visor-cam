@@ -14,6 +14,7 @@ pub mod preview;
 pub mod recover;
 mod resample;
 mod scale;
+mod soundtrack;
 pub mod tempo;
 mod timeline;
 mod track_file;

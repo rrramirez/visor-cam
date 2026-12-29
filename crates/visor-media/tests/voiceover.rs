@@ -59,6 +59,7 @@ fn a_voiceover_is_heard_over_a_quieter_video_and_its_camera_seen() {
             start_us: 2 * S,
             end_us: 4 * S,
             file_us: S,
+            speed: visor_core::Speed::NORMAL,
         }],
         voice: Some("voice-1.m4a".into()),
         camera: Some(Track {
@@ -120,6 +121,7 @@ fn sound_goes_on_after_a_take_without_any() {
             start_us: 2 * S,
             end_us: 3 * S,
             file_us: 0,
+            speed: visor_core::Speed::NORMAL,
         }],
         voice: Some("voice-1.m4a".into()),
         camera: None,
@@ -160,6 +162,7 @@ fn an_added_recordings_voiceover_is_heard_in_the_export() {
             start_us: 2 * S,
             end_us: 3 * S,
             file_us: S,
+            speed: visor_core::Speed::NORMAL,
         }],
         voice: Some("voice-1.m4a".into()),
         camera: Some(Track {
@@ -232,6 +235,7 @@ fn remove_pauses_hears_a_voiceover() {
             start_us: 4 * S,
             end_us: 6 * S,
             file_us: 0,
+            speed: visor_core::Speed::NORMAL,
         }],
         voice: Some("voice-1.m4a".into()),
         camera: None,

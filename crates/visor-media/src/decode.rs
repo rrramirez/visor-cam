@@ -7,7 +7,7 @@ use anyhow::{Context, anyhow};
 use ffmpeg_next::{
     self as ffmpeg, Rational, format, format::sample::Type, frame, media, software::scaling,
 };
-use visor_core::{Micros, Part};
+use visor_core::{Micros, Part, Speed};
 
 use crate::Resampler;
 use crate::audio_writer::{CHANNELS, SAMPLE_RATE};
@@ -84,6 +84,21 @@ struct Span {
     path: Option<PathBuf>,
     /// The file's time at `start`.
     offset: Micros,
+    /// How much faster source time goes by than the file's.
+    speed: Speed,
+}
+
+impl Span {
+    /// The file's time at source time `at` of the span.
+    fn file_time(&self, at: Micros) -> Micros {
+        self.offset + self.speed.out(at.saturating_sub(self.start))
+    }
+
+    /// The source time at the file's time `t`.
+    fn source_time(&self, t: Micros) -> Micros {
+        let into = self.speed.source(t.saturating_sub(self.offset));
+        self.start.saturating_add(into)
+    }
 }
 
 /// Spans from a track's parts. The last one is open ended, so a frame that
@@ -96,6 +111,7 @@ fn spans(dir: &Path, parts: &[Part]) -> Vec<Span> {
             end: p.end,
             path: p.file.as_ref().map(|f| dir.join(f)),
             offset: p.offset,
+            speed: p.speed,
         })
         .collect();
     if let Some(last) = spans.last_mut() {
@@ -233,6 +249,7 @@ impl VideoReader {
             end: Micros::MAX,
             path: Some(path.to_path_buf()),
             offset: 0,
+            speed: Speed::NORMAL,
         }];
         Ok(Self::new(spans, 0, file, duration, target))
     }
@@ -314,10 +331,10 @@ impl VideoReader {
             self.pos = self.spans.len();
             return Ok(());
         };
-        let local = if j == i { at - self.spans[j].start } else { 0 };
+        let at = at.max(self.spans[j].start);
         self.pos = j;
-        let offset = self.spans[j].offset;
-        self.open_pos()?.seek(local + offset)
+        let to = self.spans[j].file_time(at);
+        self.open_pos()?.seek(to)
     }
 
     /// The file of the span being read, opened from its start if it isn't.
@@ -347,15 +364,13 @@ impl VideoReader {
     /// target), so callers can skip frames without paying for scaling.
     pub(crate) fn next_decoded(&mut self) -> anyhow::Result<Option<(Micros, frame::Video)>> {
         while self.pos < self.spans.len() {
-            if self.spans[self.pos].path.is_some() {
-                let Span {
-                    start, end, offset, ..
-                } = self.spans[self.pos];
-                if let Some((t, raw)) = self.open_pos()?.next_decoded()? {
-                    let at = start.saturating_add(t.saturating_sub(offset));
-                    if at < end {
-                        return Ok(Some((at, raw)));
-                    }
+            if self.spans[self.pos].path.is_some()
+                && let Some((t, raw)) = self.open_pos()?.next_decoded()?
+            {
+                let span = &self.spans[self.pos];
+                let at = span.source_time(t);
+                if at < span.end {
+                    return Ok(Some((at, raw)));
                 }
             }
             // On to the next piece, from its start.
@@ -589,6 +604,9 @@ fn letterbox(src: &frame::Video, out: &mut frame::Video) {
     }
 }
 
+/// Sound decoded before where a seek goes, two AAC frames or more.
+const PREROLL: Micros = 50_000;
+
 /// One file's audio stream, as 48 kHz stereo.
 struct AudioFile {
     input: format::context::Input,
@@ -630,8 +648,14 @@ impl AudioFile {
         )
     }
 
+    /// Goes to a little before `at` (sound from before it comes first): a
+    /// decoder's first sound after a seek is off, lacking what the frame
+    /// before it adds to it.
     fn seek(&mut self, at: Micros) -> anyhow::Result<()> {
-        let ts = from_micros(at, Rational(1, ffmpeg::ffi::AV_TIME_BASE));
+        let ts = from_micros(
+            at.saturating_sub(PREROLL),
+            Rational(1, ffmpeg::ffi::AV_TIME_BASE),
+        );
         self.input.seek(ts, ..ts + 1)?;
         self.decoder.flush();
         self.resampler = None;
@@ -709,9 +733,23 @@ impl AudioFile {
     }
 }
 
+/// `chunk` (interleaved stereo) spread over the source time it covers at
+/// `speed`. Its pitch goes with it: this is for looking at (how loud it is
+/// when); `soundtrack` stretches what's heard.
+fn spread(chunk: &[f32], speed: Speed) -> Vec<f32> {
+    let frames = chunk.as_chunks::<2>().0;
+    let n = speed.source(frames.len() as u64) as usize;
+    (0..n)
+        .filter_map(|i| frames.get(speed.out(i as u64) as usize))
+        .flatten()
+        .copied()
+        .collect()
+}
+
 /// Decodes an audio track to interleaved 48 kHz stereo f32. A track
 /// recorded in pieces (takes) reads as one, in source time, with nothing
-/// where a piece was recorded without it.
+/// where a piece was recorded without it. A part at another speed keeps
+/// its place in source time but not its pitch (see [`spread`]).
 pub struct AudioReader {
     spans: Vec<Span>,
     pos: usize,
@@ -731,6 +769,7 @@ impl AudioReader {
             end: Micros::MAX,
             path: Some(path.to_path_buf()),
             offset: 0,
+            speed: Speed::NORMAL,
         }];
         Ok(Self {
             spans,
@@ -768,10 +807,10 @@ impl AudioReader {
             self.pos = self.spans.len();
             return Ok(());
         };
-        let local = if j == i { at - self.spans[j].start } else { 0 };
+        let at = at.max(self.spans[j].start);
         self.pos = j;
-        let offset = self.spans[j].offset;
-        self.open_pos()?.seek(local + offset)
+        let to = self.spans[j].file_time(at);
+        self.open_pos()?.seek(to)
     }
 
     fn open_pos(&mut self) -> anyhow::Result<&mut AudioFile> {
@@ -790,26 +829,28 @@ impl AudioReader {
     /// time of its first sample, or `None` at the end.
     pub fn next_chunk(&mut self) -> anyhow::Result<Option<(Micros, Vec<f32>)>> {
         while self.pos < self.spans.len() {
-            if self.spans[self.pos].path.is_some() {
-                let Span {
-                    start, end, offset, ..
-                } = self.spans[self.pos];
-                if let Some((t, mut chunk)) = self.open_pos()?.next_chunk()? {
-                    // Sound from before the span's start in its file (a
-                    // seek lands a little early) isn't the span's.
-                    if t < offset {
-                        let skip = (crate::timeline::micros_to_samples(offset - t) as usize
-                            * usize::from(CHANNELS))
-                        .min(chunk.len());
-                        chunk.drain(..skip);
-                        if chunk.is_empty() {
-                            continue;
-                        }
+            if self.spans[self.pos].path.is_some()
+                && let Some((t, mut chunk)) = self.open_pos()?.next_chunk()?
+            {
+                let span = &self.spans[self.pos];
+                let offset = span.offset;
+                // Sound from before the span's start in its file (a
+                // seek lands a little early) isn't the span's.
+                if t < offset {
+                    let skip = (crate::timeline::micros_to_samples(offset - t) as usize
+                        * usize::from(CHANNELS))
+                    .min(chunk.len());
+                    chunk.drain(..skip);
+                    if chunk.is_empty() {
+                        continue;
                     }
-                    let at = start.saturating_add(t.max(offset) - offset);
-                    if at < end {
-                        return Ok(Some((at, chunk)));
+                }
+                let at = span.source_time(t);
+                if at < span.end {
+                    if !span.speed.is_normal() {
+                        chunk = spread(&chunk, span.speed);
                     }
+                    return Ok(Some((at, chunk)));
                 }
             }
             self.pos += 1;

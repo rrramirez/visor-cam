@@ -49,7 +49,8 @@ const MARGIN: Micros = 300_000;
 /// The shortest dead time worth cutting, unless asked otherwise.
 pub const MIN_LEN: Micros = 2_000_000;
 
-/// The stretches of the recording in `dir` at least `min_len` long where
+/// The stretches of the recording in `dir` that play for at least `min_len`
+/// (at their clips' own speeds) where
 /// the screen stays still and nothing is heard, leaving out what the edit
 /// already cuts. Decodes the whole recording, so run it off the UI thread;
 /// it fails soon after `cancel` is set.
@@ -246,7 +247,8 @@ fn loudness_threshold(levels: &[f32]) -> f32 {
 }
 
 /// The gaps between `active` stretches, less a margin by each, within
-/// what `edit` keeps and at least `min_len` long.
+/// what `edit` keeps and at least `min_len` long as its clips play (at
+/// their own speeds).
 fn quiet_stretches(
     mut active: Vec<Range>,
     duration: Micros,
@@ -273,7 +275,7 @@ fn quiet_stretches(
     for gap in gaps {
         for kept in &kept {
             let piece = Range(gap.0.max(kept.0), gap.1.min(kept.1));
-            if piece.1 > piece.0 && piece.len() >= min_len {
+            if piece.1 > piece.0 && edit.played(piece) >= min_len {
                 out.push(piece);
             }
         }
@@ -403,5 +405,31 @@ mod tests {
         };
         frames(&mut scan, 0.0, 8.0, clock, &mut active);
         assert_eq!(active, [Range(5 * S, 6 * S)]);
+    }
+
+    #[test]
+    fn a_pause_is_as_long_as_it_plays() {
+        // Quiet for 3 s in each half, the second at 2×.
+        let mut edit = EditList::full(20 * S);
+        edit.split(10 * S);
+        edit.set_clip_speed(1, visor_core::Speed::nearest(2.0));
+        let active = vec![
+            Range(0, 4 * S),
+            Range(7 * S + 2 * MARGIN, 14 * S),
+            Range(17 * S + 2 * MARGIN, 20 * S),
+        ];
+        let first = Range(4 * S + MARGIN, 7 * S + MARGIN);
+        assert_eq!(
+            quiet_stretches(active.clone(), 20 * S, &edit, 2 * S),
+            [first]
+        );
+        // Across the edge between them: both, for as long as they play.
+        let edge = vec![Range(0, 8 * S), Range(11 * S + 2 * MARGIN, 20 * S)];
+        let over = |min| quiet_stretches(edge.clone(), 20 * S, &edit, min).len();
+        // 1.7 s, then 1.3 s at 2×.
+        assert_eq!((over(2 * S), over(2 * S + S / 2)), (1, 0));
+        // At normal speed it's 3 s.
+        edit.set_clip_speed(1, visor_core::Speed::NORMAL);
+        assert_eq!(quiet_stretches(active, 20 * S, &edit, 2 * S).len(), 2);
     }
 }

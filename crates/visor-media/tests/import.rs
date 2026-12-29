@@ -369,6 +369,7 @@ fn voiceover(
                 start_us,
                 end_us,
                 file_us,
+                speed: visor_core::Speed::NORMAL,
             })
             .collect(),
         voice: Some(voice),

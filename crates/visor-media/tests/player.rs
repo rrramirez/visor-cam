@@ -196,3 +196,43 @@ fn preview_shows_blurs_and_their_changes() {
     assert!(red_spread(&wait_frame(&mut player)) < 10.0);
     cleanup(&dir);
 }
+
+#[test]
+fn plays_on_across_clips_of_different_speeds() {
+    let (dir, mut project) = project("player-clip-speeds", 4);
+    project.edit.split(2_000_000);
+    for (clip, speed) in [(0, 2.0), (1, 0.5)] {
+        let speed = visor_core::Speed::nearest(speed);
+        assert!(project.edit.set_clip_speed(clip, speed));
+    }
+    let mut player = Player::open(&dir, &project, (320, 180), 120).unwrap();
+    wait_frame(&mut player);
+    let started = std::time::Instant::now();
+    player.play();
+    let mut checked = 0;
+    while started.elapsed() < Duration::from_millis(1_600) {
+        std::thread::sleep(Duration::from_millis(50));
+        let (secs, pos) = (started.elapsed().as_secs_f64(), player.position());
+        // The first second plays the first 2 s, then it goes at half speed.
+        let expected = if secs < 1.0 {
+            secs * 2.0
+        } else {
+            2.0 + (secs - 1.0) / 2.0
+        };
+        let off = pos as f64 / 1e6 - expected;
+        assert!(off.abs() < 0.3, "{off} s off after {secs} s");
+        checked += 1;
+    }
+    assert!(checked > 5);
+    // Another speed while it plays: it goes on from where it is.
+    let at = player.position();
+    project
+        .edit
+        .set_clip_speed(1, visor_core::Speed::nearest(2.0));
+    player.set_edit(project.edit.clone());
+    assert!(player.position().abs_diff(at) < 50_000);
+    std::thread::sleep(Duration::from_millis(400));
+    let on = player.position() - at;
+    assert!((500_000..1_100_000).contains(&on), "{on} on at 2x");
+    common::cleanup(&dir);
+}

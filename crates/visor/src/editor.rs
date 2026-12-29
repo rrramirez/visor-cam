@@ -3013,6 +3013,7 @@ fn voiceover_over(
                 start_us: r.0,
                 end_us: r.1,
                 file_us,
+                speed: visor_core::Speed::NORMAL,
             })
             .collect(),
         voice,
@@ -3444,6 +3445,7 @@ mod tests {
                 start_us,
                 end_us,
                 file_us: 0,
+                speed: visor_core::Speed::NORMAL,
             }],
             voice: Some(format!("voice-{n}.m4a")),
             camera: None,
@@ -3841,6 +3843,7 @@ mod tests {
                         start_us,
                         end_us,
                         file_us: at,
+                        speed: visor_core::Speed::NORMAL,
                     }
                 })
                 .collect(),

@@ -858,6 +858,7 @@ mod tests {
                 start_us: start * S,
                 end_us: end * S,
                 file_us: 0,
+                speed: visor_core::Speed::NORMAL,
             }],
             voice: Some("voice-1.m4a".into()),
             camera: None,

@@ -7,8 +7,29 @@ use ffmpeg_next::{ChannelLayout, filter, format::Sample, format::sample::Type, f
 
 use crate::audio_writer::{CHANNELS, SAMPLE_RATE};
 
-/// Playback speeds the project allows (and `atempo` handles in one stage).
-pub use visor_core::project::{MAX_SPEED, MIN_SPEED};
+/// Speeds sound can be played at: a clip's (0.5 to 2) with the whole video's
+/// (as much again), and with how fast the clip under a voiceover played as
+/// it was recorded.
+pub const MIN_TEMPO: f64 = 0.125;
+pub const MAX_TEMPO: f64 = 8.0;
+
+/// The speeds that together make `speed`, each one `atempo` can do without
+/// skipping any sound (0.5 to 2).
+fn stages(mut speed: f64) -> Vec<f64> {
+    let mut stages = Vec::new();
+    while speed > 2.0 + 1e-6 {
+        stages.push(2.0);
+        speed /= 2.0;
+    }
+    while speed < 0.5 - 1e-6 {
+        stages.push(0.5);
+        speed /= 0.5;
+    }
+    if (speed - 1.0).abs() >= 1e-6 {
+        stages.push(speed.clamp(0.5, 2.0));
+    }
+    stages
+}
 
 pub struct Tempo {
     /// `None` at 1x: samples pass straight through.
@@ -27,13 +48,13 @@ impl Tempo {
     /// Changes speed, then runs `filters` (FFmpeg filter descriptions, in
     /// order) on the result. Output stays 48 kHz stereo.
     pub fn with_filters(speed: f64, filters: &[&str]) -> anyhow::Result<Self> {
-        if !(MIN_SPEED..=MAX_SPEED).contains(&speed) {
-            bail!("speed {speed} is outside {MIN_SPEED}..{MAX_SPEED}");
+        if !(MIN_TEMPO..=MAX_TEMPO).contains(&speed) {
+            bail!("speed {speed} is outside {MIN_TEMPO}..{MAX_TEMPO}");
         }
-        let mut chain: Vec<String> = Vec::new();
-        if (speed - 1.0).abs() >= 1e-6 {
-            chain.push(format!("atempo={speed}"));
-        }
+        let mut chain: Vec<String> = stages(speed)
+            .iter()
+            .map(|s| format!("atempo={s}"))
+            .collect();
         chain.extend(filters.iter().map(|f| f.to_string()));
         if chain.is_empty() {
             return Ok(Self {
@@ -156,7 +177,7 @@ mod tests {
 
     #[test]
     fn faster_audio_is_shorter_with_the_same_pitch() {
-        for speed in [0.5, 1.0, 1.5, 2.0] {
+        for speed in [0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0] {
             let out = stretch(speed, 2.0);
             let secs = out.len() as f64 / 2.0 / f64::from(SAMPLE_RATE);
             assert!(
@@ -170,7 +191,7 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_speeds() {
-        assert!(Tempo::new(0.25).is_err());
-        assert!(Tempo::new(3.0).is_err());
+        assert!(Tempo::new(0.1).is_err());
+        assert!(Tempo::new(9.0).is_err());
     }
 }
