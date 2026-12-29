@@ -863,7 +863,7 @@ impl App {
         }
         // With the panel away, nothing would show or close them. It reopens
         // them when it comes back.
-        if matches!(*self.session.borrow(), Session::Idle) && !self.panel_visible() {
+        if matches!(*self.session.borrow(), Session::Idle) && !self.panel_in_use() {
             self.release_devices();
         }
     }

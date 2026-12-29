@@ -568,9 +568,7 @@ impl App {
         if !matches!(*self.session.borrow(), Session::Idle) {
             return;
         }
-        self.put_away.borrow_mut().panel_opened();
-        self.hide_library();
-        self.update_dock();
+        self.make_room_for_panel();
         let existing = self.panel.borrow().as_ref().map(|p| p.ui.clone_strong());
         if let Some(ui) = existing {
             // Devices are released after each recording and when the panel
@@ -638,9 +636,19 @@ impl App {
         self.update_screen_highlight();
     }
 
-    fn panel_visible(&self) -> bool {
+    /// Puts *Recordings* away for the recorder panel.
+    fn make_room_for_panel(&self) {
+        self.put_away.borrow_mut().panel_opened();
+        self.hide_library();
+        self.update_dock();
+    }
+
+    /// Whether the recorder panel is showing, or hidden only while the user
+    /// draws the area to record.
+    fn panel_in_use(&self) -> bool {
         let panel = self.panel.borrow();
-        panel.as_ref().is_some_and(|p| p.ui.window().is_visible())
+        self.area_window.borrow().is_some()
+            || panel.as_ref().is_some_and(|p| p.ui.window().is_visible())
     }
 
     /// Puts the recorder panel away for another window, letting go of the
@@ -1300,6 +1308,7 @@ impl App {
                     p.ui.set_area_label(area_label(rect).into());
                     let _ = p.ui.show();
                 }
+                app.make_room_for_panel();
             }
             platform::activate();
         });
@@ -1314,6 +1323,7 @@ impl App {
                 }
                 let _ = p.ui.show();
             }
+            app.make_room_for_panel();
             app.update_screen_highlight();
         });
         if let Some(p) = &*self.panel.borrow() {
@@ -2041,7 +2051,7 @@ impl App {
         if self.editors.borrow().is_empty() {
             let recording = !matches!(*self.session.borrow(), Session::Idle)
                 || self.pending_start.borrow().is_some()
-                || self.panel_visible();
+                || self.panel_in_use();
             if self.put_away.borrow_mut().editors_closed(recording) {
                 self.open_library();
             }
