@@ -3,15 +3,17 @@
 A voiceover is a voice and/or camera recorded while a stretch of the video plays, laid over
 it: the voice is mixed in, the video's own sound lowered under it, and its camera shown in
 the bubble there. Model in `visor-core` `project.rs`, recording in `visor-recorder`
-(`VoiceRecorder`), mixing in `visor-media` `timeline.rs` (`AudioMix`), the editor's flow in
+(`VoiceRecorder`), mixing in `visor-media` `timeline.rs` (`AudioMix`) and `soundtrack.rs`
+(`Soundtrack`), the editor's flow in
 `crates/visor/src/editor.rs` (`open_voiceover` … `stop_voiceover`), agents in
 `app/agent_edits.rs`.
 
 ## How it works
 
 **Model.** `Project::voiceovers` is a list of `Voiceover { pieces, voice, camera, clip_sound
-}`. Each `VoicePiece { start_us, end_us, file_us }` is a stretch of *source* time and the time
-in the voiceover's files that plays there. A voiceover recorded across a clip boundary has
+}`. Each `VoicePiece { start_us, end_us, file_us, speed }` is a stretch of *source* time, the time
+in the voiceover's files that plays there, and the speed its clip had while it was recorded
+(saved only if not 1×): the files hold less than the stretch if the clip played faster. A voiceover recorded across a clip boundary has
 several pieces, in the order they played (`EditList::play_span(from, len)` works them out: the
 kept ranges that play from `from` for `len`, with each one's offset). Source time means a
 voiceover belongs to the moments it was recorded over: moving a clip moves it, deleting part of
@@ -20,7 +22,7 @@ inside a stretch it covers pauses it: it goes on after the clip from where it wa
 projects have no `voiceovers` key, and none is written while it's empty.
 
 **Reading.** `Project::parts(TrackKind::Voice)` turns the pieces into `Part`s with
-`offset = file_us`, so the ordinary readers play them; where voiceovers overlap, the later
+`offset = file_us` and the piece's `speed`, so the ordinary readers play them; where voiceovers overlap, the later
 one wins. `parts(TrackKind::Camera)` carves voiceover cameras into the recorded camera parts
 (`carve`): a voiceover's camera replaces whatever camera was there, and shows over a clip
 that had none (an imported phone video). `has_track` counts voiceovers, so a recording with
@@ -28,13 +30,22 @@ no recorded camera still gets a bubble. The readers (`VideoReader`, `AudioReader
 `decode.rs`) seek a part's file to its `offset` when they open it, and the audio reader drops
 samples from before the offset that the seek landed on.
 
-**Mixing.** `AudioMix::for_project` mixes mic, system audio and voice parts. Mic and system
+**Mixing.** `AudioMix::recorded` mixes mic and system audio, and `AudioMix::voices` the voices. Mic and system
 are *ducked*: multiplied by `Project::clip_sound_gain(t)`, which is the voiceover's
 `clip_sound` (default 0.25) under the voice, ramping over `DUCK_FADE` (150 ms) inside the
 voiceover's first and last pieces (so what plays next to it, maybe another clip, isn't
 lowered; where one of its pieces joins the next it stays down), and 1 elsewhere. Where
 voiceovers overlap the later one's level applies, as its voice is the one heard. The voice itself isn't ducked. The gain is looked up once per 480
-frames (10 ms). Export and the player both use `for_project`, so they sound the same. *Remove pauses* (`dead_time::find`), the
+frames (10 ms).
+
+**Speed.** `Soundtrack` lays both mixes over the edited video, and export and the player both
+read it, so they sound the same. It splits the video into *runs* of one tempo: the clip's speed
+times the whole video's for what was recorded, and that divided by the piece's `speed` for a
+voice. So a voice plays at normal speed over the clip as it was when it was recorded, and
+follows if the clip's speed changes afterwards. Each run is stretched with the pitch kept
+(`tempo.rs`, FFmpeg's `atempo`, chained outside 0.5–2) and fills exactly the samples between its
+start and the next one's, both worked out from the edit, so sound can't drift from the picture
+over many clips; runs fade into each other over 10 ms, so there's no click. *Remove pauses* (`dead_time::find`), the
 timeline's waveform and `Project::has_sound` (which shows the export's sound options) count
 voices too, so a narrated stretch over a still, silent video isn't a pause.
 
@@ -58,7 +69,8 @@ pickers, a level meter and a camera preview, and what it will cover
 from the start once the playhead is at the end, `from_playhead`). Its devices and on/off
 choices are its own (`Settings::voiceover`, starting from the recorder's), so it never
 changes what the recorder records from. Record
-starts the recorder paused and counts down 3-2-1, then plays from the start at 1×, muted
+starts the recorder paused and counts down 3-2-1, then plays from the start with the whole
+video at 1× (clips at their own speeds), muted
 (`Player::set_muted`), and resumes the recorder. `vo_tick` stops it once it has run as long
 as the stretch or playback ended; Stop or Space stops it sooner, Esc throws it away. Stop
 turns the recording into a voiceover over what played (`voiceover_over`) and adds it as a
@@ -106,11 +118,16 @@ can't record voiceovers.
   as keys: moving the playhead would put the voice out of step with the picture. While the
   panel is open or it records, the editor is busy (`is_busy`, `voiceover_active`): agents'
   edits, exports and additions are refused.
-- Recording is always at 1×, whatever the recording's speed; an export at another speed
-  plays the voice at that speed too (pitch kept).
+- Recording plays the clips at their own speeds but the whole video at 1×; a whole video at
+  another speed plays the voice at that speed too (pitch kept).
 
 ## Gotchas
 
+- `atempo` gives sound up to about 17 ms early, so a run's input has to go silent past its
+  clip's end (unless the same recording goes on in the next run), or what was removed after it
+  is heard.
+- AAC decoded right after a seek starts wrong: the audio reader seeks 50 ms early (`PREROLL`)
+  and drops that, or a voice clicks where one piece joins the next.
 - The panel's state is in a `RefCell`, and asking for camera or mic permission or opening
   a device can run the event loop, where the preview timer borrows it too. Don't hold a
   borrow across those calls; the camera is opened on a thread and handed back through a

@@ -51,13 +51,23 @@ recording, deletion or *Clip sound* change is one `Step::Voiceovers`.
 **Timeline.** It shows the whole recording laid out by `visor_core::Layout`:
 each clip in the order it plays, with what was deleted next to it (dimmed)
 where it would come back. Every source time has one place on it, so a
-position (a fraction of the recording's length) maps one to one to a source
+position (a fraction of the timeline's length, `Layout::duration`) maps one to one to a source
 time (`timeline_pos`, `source_at`, `display_at`), and nothing shifts when a
 part is deleted or brought back. Each clip is a `Clip` row: where it plays,
 its block (with what was deleted next to it, which moves with it), and where
 its part of the recording starts. The thumbnails and waveform are made once
 for the whole recording; each clip and dimmed part draws them shifted so its
-part shows, and clips the rest.
+part shows, and clips the rest. They're drawn as wide as the whole recording
+would be at that clip's speed (`content-width`).
+
+**Speed.** The *Speed* section sets the selected clip's speed and the whole
+video's, both with a `SpeedRow` in steps of 0.25. The clip is the one the
+selection covers exactly (`selected_clip`), so clicking a clip offers it and
+any other selection doesn't. `set_clip_speed` is one undo step and selects the
+clip again at its new width, to try another speed. A clip not at 1× starts its
+label with its speed ("2×"), and is as wide as it plays; the whole video's
+speed changes the times shown but no widths. Labels and "Selected" say how long
+something plays, after both speeds; "Keeping X of Y" is about the recording.
 
 - The ruler (a strip above the clips): click to seek, drag to select. The
   selection (also **I / O**) is in timeline time; deleting or trimming uses

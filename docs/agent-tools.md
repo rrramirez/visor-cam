@@ -35,7 +35,13 @@ the end is refused, before anything is recorded or copied.
 **Reading.** `get_recording` (`recording_json`) gives the whole state: clips in play order,
 removed stretches and the clip each comes back next to (`EditList::removed`), markers, blurs
 (fractions of the frame), the camera bubble, thumbnail, speed, exports and whether the editor
-is open. Edit tools answer with the same, so an agent sees the result of each step.
+is open. `clip_speeds` lists each clip's own speed, in the order of `clips`. `kept_seconds` is how
+much of the recording is kept, `video_seconds` how long the video plays. Edit tools answer with the same, so an agent sees the result of each step.
+
+**Speeds.** `edit_clips` with `speed` (`visor speed TIME X`) sets a clip's own, and
+`set_recording` the whole video's, which multiplies it. Both take 0.5 to 2 in the editor's
+steps of 0.25 and refuse anything else (`speed_step`) rather than round it. To speed up part of
+a clip, an agent splits it first.
 
 **Changing.** `agent_change` makes a change through the recording's editor when it's open, so
 it shows at once and the user can undo it like their own: the edit, markers and blurs are one

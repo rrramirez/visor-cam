@@ -193,7 +193,7 @@ fn tool_list() -> Value {
                 "properties": {
                     "min_seconds": {
                         "type": "number",
-                        "description": "The shortest stretch to list. Default 2.",
+                        "description": "The shortest stretch to list, by how long it plays at its clip's speed. Default 2.",
                     },
                     "folder": folder_schema(),
                 },

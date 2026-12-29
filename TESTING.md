@@ -37,7 +37,7 @@ the steps below, and when something goes wrong, send the log file (see
 - [ ] Pause and resume during a recording.
 - [ ] Record one window, then an area you drag out.
 - [ ] System audio: play a video while recording with *System audio* on.
-- [ ] In the editor: cut a section, trim the ends, try **Speed** at 1.5×.
+- [ ] In the editor: cut a section, trim the ends, try **Speed** at 1.5×, for a clip and for the whole video.
 - [ ] Export MP4 at 1080p and play the result. Do picture and sound line up?
 - [ ] Export a GIF of a short clip.
 - [ ] A longer recording (10+ minutes), then export.
