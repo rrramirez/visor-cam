@@ -118,7 +118,21 @@ impl App {
     }
 
     pub(crate) fn is_agent_transcribing(&self, dir: &Path) -> bool {
-        self.agent.borrow().transcribing.iter().any(|d| d == dir)
+        self.agent
+            .borrow()
+            .transcribing
+            .iter()
+            .any(|(d, _)| d == dir)
+    }
+
+    /// Whether all of it is being transcribed again, so its lines are about
+    /// to be replaced.
+    pub(crate) fn is_agent_remaking(&self, dir: &Path) -> bool {
+        self.agent
+            .borrow()
+            .transcribing
+            .iter()
+            .any(|(d, again)| d == dir && *again)
     }
 
     pub(super) fn agent_get_transcript(&self, args: &Value) -> Result<Value, String> {
@@ -151,6 +165,12 @@ impl App {
             .ok_or("text is what the line says; to take it out of the video, use remove_from_recording.")?;
         let dir = self.agent_recording(args)?;
         let (editor, project, mut t) = self.agent_transcript(&dir)?;
+        if self.is_agent_remaking(&dir) || editor.as_ref().is_some_and(|e| e.remaking()) {
+            return Err(
+                "It's being transcribed again, which replaces its lines; correct them once it's done."
+                    .into(),
+            );
+        }
         let placed = t.placed(&project);
         let line = usize::try_from(number - 1)
             .ok()
@@ -250,7 +270,10 @@ impl App {
         let language = language.unwrap_or(t.language);
         let heard = if again { None } else { t.heard };
         self.copy_started(&dir);
-        self.agent.borrow_mut().transcribing.push(dir.clone());
+        self.agent
+            .borrow_mut()
+            .transcribing
+            .push((dir.clone(), again));
         speech::transcribe(
             dir.clone(),
             project.clone(),
@@ -264,7 +287,10 @@ impl App {
             |_| {},
             move |result| {
                 post(move |app| {
-                    app.agent.borrow_mut().transcribing.retain(|d| *d != dir);
+                    app.agent
+                        .borrow_mut()
+                        .transcribing
+                        .retain(|(d, _)| *d != dir);
                     let mut answer = result
                         .map_err(|e| format!("Couldn't transcribe it: {e}"))
                         .and_then(|heard| {

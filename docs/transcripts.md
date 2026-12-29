@@ -53,7 +53,7 @@ or Preferences, never from an agent or the setting that transcribes new recordin
 
 **Corrections.** `correct` marks a line `edited`. Undo is a `Step::Line` with the line's voice, start and
 text, not its index, as lines may have been added since. Transcribing everything again loses
-corrections (the editor asks first) and drops those steps.
+corrections (the editor asks first) and drops those steps; lines can't be corrected while that runs.
 
 **Undo.** Undoing an addition or a voiceover leaves its lines in memory, so redo has them, but not in
 the file (`Transcript::kept`): every save of the project saves the transcript too if what's kept of

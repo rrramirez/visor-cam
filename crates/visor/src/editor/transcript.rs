@@ -295,16 +295,17 @@ impl EditorWindow {
             picked: self.language.borrow().clone(),
             heard,
         };
-        if missing.is_empty() {
-            return;
-        }
-        let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut s = self.section.borrow_mut();
-            s.running = Some(cancel.clone());
             s.then_transcribe = false;
             s.asking = false;
         }
+        if missing.is_empty() {
+            self.show_transcript_state();
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.section.borrow_mut().running = Some(cancel.clone());
         self.ui.set_tr_progress(0.0);
         self.show_transcript_state();
         let model = app().settings.borrow().speech_model();
@@ -417,6 +418,13 @@ impl EditorWindow {
         self.section.borrow().running.is_some()
     }
 
+    /// Whether all of it is being transcribed again: a line corrected
+    /// meanwhile would be replaced.
+    pub fn remaking(&self) -> bool {
+        let s = self.section.borrow();
+        (s.running.is_some() && s.again) || app().is_agent_remaking(&self.dir)
+    }
+
     /// Transcribes it for an agent, as the button would, in `language` if it
     /// gave one; `done` hears what came of it. The model must be here.
     pub fn agent_transcribe(
@@ -503,6 +511,7 @@ impl EditorWindow {
             }
         }
         ui.set_tr_stage(stage as i32);
+        ui.set_tr_remaking(self.remaking());
         ui.set_tr_model_size(speech::size_label(model).into());
         ui.set_tr_note(s.note.as_str().into());
         ui.set_tr_made(t.is_made());

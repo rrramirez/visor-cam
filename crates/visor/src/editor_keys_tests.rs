@@ -210,4 +210,9 @@ fn selected_transcript_lines_take_the_keys_that_act_on_them() {
     press(&ui, "z");
     press(&ui, Key::Escape);
     assert_eq!(done.take(), [""; 0]);
+
+    // Nor while they're all about to be replaced.
+    ui.set_tr_remaking(true);
+    press(&ui, Key::Return);
+    assert_eq!(ui.get_tr_editing(), -1);
 }

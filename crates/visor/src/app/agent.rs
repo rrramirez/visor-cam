@@ -31,8 +31,9 @@ pub(super) struct AgentState {
     /// The recording an agent last stopped: what edits apply to by default.
     last_folder: Option<PathBuf>,
     discard: Option<Reply>,
-    /// Recordings being transcribed without their editor.
-    transcribing: Vec<PathBuf>,
+    /// Recordings being transcribed without their editor, and whether all of
+    /// it again.
+    transcribing: Vec<(PathBuf, bool)>,
 }
 
 /// A recording an agent started, kept with the session: the control bar

@@ -646,6 +646,8 @@ export component Editor inherits Window {
     in property <bool> tr-other-language;
     // How many lines were corrected, which transcribing again would lose.
     in property <int> tr-corrected;
+    // Transcribing it all again, which replaces the lines.
+    in property <bool> tr-remaking;
     in-out property <bool> tr-sure;
     in property <[TranscriptLine]> tr-lines;
     in property <int> tr-playing: -1;
@@ -674,6 +676,7 @@ export component Editor inherits Window {
     callback correct-line(int, string);
     callback transcript-text() -> string;
     function start-correcting(line: int) {
+        if (root.tr-remaking) { return; }
         root.tr-draft = root.tr-lines[line].text;
         root.tr-editing = line;
     }
@@ -1484,7 +1487,8 @@ export component Editor inherits Window {
                                     changed language => { self.current-index = self.language; }
                                 }
                                 Text {
-                                    text: root.tr-other-language ? "Start again to transcribe in this language."
+                                    text: root.tr-remaking ? "You can correct lines once it's all transcribed again."
+                                        : root.tr-other-language ? "Start again to transcribe in this language."
                                         : root.tr-lines.length > 0 ? "Click a line to go there, double-click to correct it, ⌫ to cut it from the video." + (root.tr-heard != "" ? " Heard in " + root.tr-heard + "." : "")
                                         : "Turns what's said into text, on this computer.";
                                     color: root.tr-other-language ? Theme.warning : Theme.faint;
