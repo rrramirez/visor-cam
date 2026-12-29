@@ -6,7 +6,7 @@ FROM debian:trixie
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl git \
-        build-essential pkg-config clang libclang-dev \
+        build-essential cmake pkg-config clang libclang-dev libssl-dev \
         libavcodec-dev libavformat-dev libavutil-dev libavdevice-dev \
         libavfilter-dev libswscale-dev libswresample-dev \
         libpipewire-0.3-dev libspa-0.2-dev \

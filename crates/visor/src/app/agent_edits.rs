@@ -445,6 +445,7 @@ pub fn export_choice(args: &Value, last: ExportChoice) -> Result<ExportChoice, S
     for (k, field) in [
         ("reduce_noise", &mut c.reduce_noise),
         ("even_volume", &mut c.even_volume),
+        ("subtitles", &mut c.subtitles),
     ] {
         if let Some(v) = get(k) {
             *field = v
@@ -478,7 +479,7 @@ pub fn delete_voiceover(p: &Project, number: usize) -> Result<Vec<visor_core::Vo
 /// Points a reply's `folder` and `file` at where the folder moved, from
 /// `from` to `to` (a rename that happened after it was made).
 pub fn moved(v: &mut Value, from: &std::path::Path, to: &std::path::Path) {
-    for key in ["folder", "file"] {
+    for key in ["folder", "file", "subtitle_file"] {
         if let Some(path) = v
             .get(key)
             .and_then(Value::as_str)
@@ -874,8 +875,11 @@ mod tests {
             size: 2,
             reduce_noise: true,
             even_volume: false,
+            subtitles: false,
         };
         assert_eq!(export_choice(&json!({}), last).unwrap(), last);
+        let with = export_choice(&json!({"subtitles": true}), last).unwrap();
+        assert!(with.subtitles);
         let c = export_choice(
             &json!({"format": "gif", "size": "original", "even_volume": true}),
             last,

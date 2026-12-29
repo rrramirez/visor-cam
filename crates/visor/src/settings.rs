@@ -29,6 +29,17 @@ pub struct Settings {
     /// Export audio cleanup, likewise remembered.
     pub export_denoise: bool,
     pub export_normalize: bool,
+    /// Whether exports get a subtitle file beside them (once there's a
+    /// transcript), likewise.
+    pub export_subtitles: bool,
+    /// Transcribe with the larger, more accurate model.
+    pub accurate_transcripts: bool,
+    /// Transcribe recordings when they open in the editor for the first
+    /// time, if the model is there.
+    pub transcribe_new: bool,
+    /// The language last picked to transcribe in, a two-letter code; `None`
+    /// to detect it.
+    pub transcript_language: Option<String>,
     pub last_camera: Option<String>,
     pub last_mic: Option<String>,
     pub system_audio: bool,
@@ -36,7 +47,7 @@ pub struct Settings {
     /// editor's playhead, rather than at the end.
     pub insert_at_playhead: bool,
     /// Editor sidebar sections the user folded ("edit", "camera", "speed",
-    /// "thumbnail").
+    /// "thumbnail", "transcript"…).
     pub folded_sections: Vec<String>,
     /// The voiceover panel's own choices, once it has been used (the
     /// recorder's aren't changed by it).
@@ -83,6 +94,10 @@ impl Default for Settings {
             export_resolution: 1,
             export_denoise: false,
             export_normalize: false,
+            export_subtitles: false,
+            accurate_transcripts: false,
+            transcribe_new: false,
+            transcript_language: None,
             last_camera: None,
             last_mic: None,
             system_audio: false,
@@ -94,6 +109,15 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The model to transcribe with.
+    pub fn speech_model(&self) -> visor_speech::Model {
+        if self.accurate_transcripts {
+            visor_speech::Model::Accurate
+        } else {
+            visor_speech::Model::Small
+        }
+    }
+
     fn path() -> Option<PathBuf> {
         dirs::config_dir().map(|d| d.join("Visor").join("settings.json"))
     }
@@ -177,6 +201,8 @@ mod tests {
         assert!(s.shortcuts);
         assert!(!s.agent_control);
         assert!(!s.export_denoise);
+        assert!(!s.transcribe_new && !s.export_subtitles);
+        assert_eq!(s.speech_model(), visor_speech::Model::Small);
         // What's added goes at the end, as it did before there was a choice.
         assert!(!s.insert_at_playhead);
         assert!(s.save_dir.ends_with("Visor"));

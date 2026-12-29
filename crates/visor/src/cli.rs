@@ -63,7 +63,13 @@ Times are recorded seconds (or M:SS), as marks and status show them:
       [--bubble-size S] [--mirror on|off]
   voiceover delete N          delete voiceover N (as info lists them)
   export [--format mp4|webm|webm_av1|gif] [--size original|1080p|720p]
-         [--reduce-noise on|off] [--even-volume on|off]   waits until it's written
+         [--reduce-noise on|off] [--even-volume on|off]
+         [--subtitles on|off]   waits until it's written; subtitles go in a
+                              .srt file beside the video
+  transcribe [--language L] [--again]   write down what's said, on this
+                              computer; L is a name or code, else detected
+  transcript [--find WORDS]   what's said, line by line, or where WORDS are
+  transcript correct N TEXT   correct line N of the transcript
   add PATH... [--before TIME]   add video files (MP4, MOV, M4V, MKV, WebM),
                               images (PNG, JPEG, WebP; shown for 3 seconds) or
                               other Visor recordings (their folders, with their
@@ -137,7 +143,7 @@ pub fn run(args: &[String]) -> Option<i32> {
             }
         },
         "info" | "split" | "move" | "speed" | "bring-back" | "marker" | "blur" | "set"
-        | "export" | "voiceover" => match finish_args(first, rest) {
+        | "export" | "voiceover" | "transcribe" | "transcript" => match finish_args(first, rest) {
             Ok(command) => command,
             Err(e) => {
                 attach_console();
@@ -352,8 +358,8 @@ fn add_args(args: &[String]) -> Result<Value, String> {
 }
 
 /// The commands that finish a recording off: what `get_recording`,
-/// `edit_clips`, `edit_markers`, `edit_blurs`, `set_recording` and
-/// `export_recording` take, from the command line.
+/// `edit_clips`, `edit_markers`, `edit_blurs`, `set_recording`,
+/// `export_recording` and the transcript tools take, from the command line.
 fn finish_args(name: &str, args: &[String]) -> Result<Value, String> {
     // Words, and --flags with their values.
     let mut words: Vec<&str> = Vec::new();
@@ -361,6 +367,8 @@ fn finish_args(name: &str, args: &[String]) -> Result<Value, String> {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.strip_prefix("--") {
+            // The one that takes no value.
+            Some("again") if name == "transcribe" => flags.push(("again", "")),
             Some(flag) => {
                 let value = it.next().ok_or_else(|| format!("--{flag} needs a value"))?;
                 flags.push((flag, value));
@@ -488,6 +496,40 @@ fn finish_args(name: &str, args: &[String]) -> Result<Value, String> {
                 _ => return Err("voiceover delete N".into()),
             }
         }
+        "transcribe" => {
+            known(&["language", "again"])?;
+            if !words.is_empty() {
+                return Err("transcribe [--language LANGUAGE] [--again]".into());
+            }
+            let mut c = json!({"command": "transcribe_recording"});
+            if let Some(l) = flag("language") {
+                c["language"] = l.into();
+            }
+            if flag("again").is_some() {
+                c["again"] = true.into();
+            }
+            c
+        }
+        "transcript" => match words.first() {
+            None => {
+                known(&["find"])?;
+                let mut c = json!({"command": "get_transcript"});
+                if let Some(f) = flag("find") {
+                    c["find"] = f.into();
+                }
+                c
+            }
+            Some(&"correct") if words.len() > 2 => {
+                known(&[])?;
+                json!({
+                    "command": "edit_transcript",
+                    "action": "correct",
+                    "number": words[1].parse::<u64>().map_err(|_| "transcript correct N TEXT (N: the line's number)")?,
+                    "text": words[2..].join(" "),
+                })
+            }
+            _ => return Err("transcript [--find WORDS] | transcript correct N TEXT".into()),
+        },
         "set" => {
             known(&[
                 "name",
@@ -542,7 +584,7 @@ fn finish_args(name: &str, args: &[String]) -> Result<Value, String> {
             c
         }
         _ => {
-            known(&["format", "size", "reduce-noise", "even-volume"])?;
+            known(&["format", "size", "reduce-noise", "even-volume", "subtitles"])?;
             let mut c = json!({"command": "export_recording"});
             if let Some(v) = flag("format") {
                 c["format"] = v.into();
@@ -555,6 +597,9 @@ fn finish_args(name: &str, args: &[String]) -> Result<Value, String> {
             }
             if let Some(v) = flag("even-volume") {
                 c["even_volume"] = on_off(v, "--even-volume")?.into();
+            }
+            if let Some(v) = flag("subtitles") {
+                c["subtitles"] = on_off(v, "--subtitles")?.into();
             }
             c
         }
@@ -682,6 +727,9 @@ pub fn call(command: &Value) -> Value {
                 | "open_recording"
                 | "view_frame"
                 | "find_dead_time"
+                | "transcribe_recording"
+                | "get_transcript"
+                | "edit_transcript"
                 | "add_video"
                 | "get_recording"
                 | "edit_clips"
@@ -698,6 +746,9 @@ pub fn call(command: &Value) -> Value {
                 | "open_recording"
                 | "view_frame"
                 | "find_dead_time"
+                | "transcribe_recording"
+                | "get_transcript"
+                | "edit_transcript"
                 | "add_video"
                 | "get_recording"
                 | "edit_clips"
@@ -999,6 +1050,30 @@ mod tests {
             c("voiceover delete 2").unwrap(),
             json!({"command": "edit_voiceovers", "action": "delete", "number": 2})
         );
+        assert_eq!(
+            c("transcribe --again --language Spanish").unwrap(),
+            json!({"command": "transcribe_recording", "language": "Spanish", "again": true})
+        );
+        assert_eq!(
+            c("transcript --folder /tmp/D").unwrap(),
+            json!({"command": "get_transcript", "folder": "/tmp/D"})
+        );
+        assert_eq!(
+            c("transcript --find settings").unwrap(),
+            json!({"command": "get_transcript", "find": "settings"})
+        );
+        assert_eq!(
+            c("transcript correct 3 Open Visor's settings").unwrap(),
+            json!({"command": "edit_transcript", "action": "correct", "number": 3, "text": "Open Visor's settings"})
+        );
+        assert_eq!(
+            c("export --subtitles on").unwrap(),
+            json!({"command": "export_recording", "subtitles": true})
+        );
+        assert!(c("transcribe Spanish").is_err());
+        assert!(c("transcript settings").is_err());
+        assert!(c("transcript correct 3").is_err());
+        assert!(c("transcript correct x Hello").is_err());
         assert!(c("voiceover delete").is_err());
         assert!(c("split").is_err());
         assert!(c("marker rename 5").is_err());

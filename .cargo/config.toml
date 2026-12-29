@@ -6,3 +6,11 @@ rustflags = ["-C", "link-arg=-Wl,-rpath,/usr/lib/swift", "-C", "link-arg=-Wl,-he
 
 [target.x86_64-apple-darwin]
 rustflags = ["-C", "link-arg=-Wl,-rpath,/usr/lib/swift", "-C", "link-arg=-Wl,-headerpad_max_install_names"]
+
+# whisper.cpp (visor-speech) otherwise builds for the exact processor it's
+# built on, and crashes on older ones.
+[env]
+GGML_NATIVE = "OFF"
+# C++ for the oldest macOS Visor runs on (Info.plist): otherwise it's built for
+# this one, and Visor doesn't start where Metal lacks a class it uses.
+MACOSX_DEPLOYMENT_TARGET = "14.0"

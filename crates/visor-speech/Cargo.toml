@@ -1,0 +1,22 @@
+[package]
+name = "visor-speech"
+description = "Offline speech recognition for Visor's transcripts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+visor-core.workspace = true
+visor-media.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+# whisper.cpp, built in and linked statically (needs cmake).
+whisper-rs = { version = "0.16", default-features = false }
+# Only to download the models, when the user asks to.
+# With the system's TLS and certificates.
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
+sha2 = "0.11"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", default-features = false, features = ["metal"] }

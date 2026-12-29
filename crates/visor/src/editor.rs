@@ -20,6 +20,8 @@ use crate::platform;
 use crate::util;
 use crate::{BlurBand, BlurRow, Clip, Editor, Gone, MarkerMark, Thumb, Tick};
 
+mod transcript;
+
 const THUMBNAILS: usize = 24;
 const WAVE_BUCKETS: usize = 600;
 /// How much longer an image gets every 50 ms with its edge held past the
@@ -64,6 +66,13 @@ pub struct EditorWindow {
     dropped: Rc<RefCell<Vec<PathBuf>>>,
     /// Recording a voiceover: its panel, countdown or recording.
     vo: RefCell<Option<Vo>>,
+    /// What's said in it, and the section that shows it.
+    transcript: RefCell<visor_core::Transcript>,
+    /// The transcript as it's saved.
+    saved_transcript: RefCell<visor_core::Transcript>,
+    section: RefCell<transcript::Section>,
+    /// The language picked to transcribe in; `None` to detect it.
+    language: RefCell<Option<String>>,
     /// This window, for timers to call back.
     me: Weak<EditorWindow>,
 }
@@ -120,6 +129,10 @@ enum Step {
     /// second one does (or last), taken out (to undo), to put back.
     TakenOut(Micros, Option<Micros>, Addition),
     Voiceovers(Vec<visor_core::Voiceover>),
+    /// A line of the transcript corrected: the voice file it's in, if it's a
+    /// voiceover's, where it starts, its text and whether that was already
+    /// corrected.
+    Line(Option<String>, Micros, String, bool),
 }
 
 impl Step {
@@ -304,6 +317,8 @@ pub struct ExportChoice {
     pub size: i32,
     pub reduce_noise: bool,
     pub even_volume: bool,
+    /// A subtitle file beside it, from the transcript.
+    pub subtitles: bool,
 }
 
 impl ExportChoice {
@@ -316,6 +331,7 @@ impl ExportChoice {
             size: s.export_resolution.clamp(0, 2),
             reduce_noise: s.export_denoise,
             even_volume: s.export_normalize,
+            subtitles: s.export_subtitles,
         }
     }
 
@@ -339,6 +355,16 @@ impl ExportChoice {
             }
         }
         out
+    }
+
+    /// The subtitles to write beside the export of `project`, if they're
+    /// wanted and there are any. A GIF, which no player shows them over,
+    /// has none.
+    pub fn srt(self, project: &Project, transcript: &visor_core::Transcript) -> Option<String> {
+        if !self.subtitles || self.format == 3 {
+            return None;
+        }
+        Some(transcript.srt(project)).filter(|srt| !srt.is_empty())
     }
 
     /// The export options, and the format's name for a summary.
@@ -380,12 +406,19 @@ pub fn exports_dir(dir: &Path) -> anyhow::Result<PathBuf> {
 
 /// Where a new export of `project` in `dir` goes, in format `ext`: a name
 /// no file has, nor an export still being set up (`app().exports_writing`),
-/// which may not have made its file yet.
-pub fn export_path(dir: &Path, project: &Project, ext: &str) -> anyhow::Result<PathBuf> {
+/// which may not have made its file yet. With `subtitles`, nor a subtitle
+/// file, which goes by the same name.
+pub fn export_path(
+    dir: &Path,
+    project: &Project,
+    ext: &str,
+    subtitles: bool,
+) -> anyhow::Result<PathBuf> {
+    let exts: &[&str] = if subtitles { &[ext, "srt"] } else { &[ext] };
     Ok(unique_path_besides(
         &exports_dir(dir)?,
         &sanitize(&project.title),
-        ext,
+        exts,
         &app().exports_writing(),
     ))
 }
@@ -396,6 +429,8 @@ struct ExportJob {
     reply: Option<ExportReply>,
     /// What it's made with, said when it's done.
     choice: ExportChoice,
+    /// Whether subtitles go with it.
+    subtitles: bool,
     cancel: Arc<AtomicBool>,
     progress: Arc<AtomicU32>,
     result: Arc<Mutex<Option<anyhow::Result<()>>>>,
@@ -441,6 +476,7 @@ impl EditorWindow {
             ui.set_thumbnail_open(open("thumbnail"));
             ui.set_markers_open(open("markers"));
             ui.set_blur_open(open("blur"));
+            ui.set_tr_open(open("transcript"));
         }
         {
             let app = app();
@@ -449,6 +485,7 @@ impl EditorWindow {
             ui.set_export_resolution(settings.export_resolution.clamp(0, 2));
             ui.set_export_denoise(settings.export_denoise);
             ui.set_export_normalize(settings.export_normalize);
+            ui.set_export_subtitles(settings.export_subtitles);
             ui.set_insert_at_playhead(settings.insert_at_playhead);
         }
         ui.set_has_audio(project.has_sound());
@@ -484,10 +521,16 @@ impl EditorWindow {
                 recent: RefCell::default(),
                 dropped: Rc::default(),
                 vo: RefCell::default(),
+                transcript: RefCell::default(),
+                saved_transcript: RefCell::default(),
+                section: RefCell::default(),
+                language: RefCell::default(),
                 me: weak.clone(),
             }
         });
         this.wire(Rc::downgrade(&this));
+        this.wire_transcript();
+        this.load_transcript();
         this.refresh_edit_ui();
         this.load_previews();
         ui.show()?;
@@ -495,6 +538,13 @@ impl EditorWindow {
             // Focus belongs to the window, so it is in place whenever the
             // window becomes active.
             ui.invoke_focus_name();
+            // Once the app knows this window, which it's for.
+            let weak = Rc::downgrade(&this);
+            Timer::single_shot(Duration::ZERO, move || {
+                if let Some(e) = weak.upgrade() {
+                    e.transcribe_if_new();
+                }
+            });
         }
         Ok(this)
     }
@@ -576,6 +626,7 @@ impl EditorWindow {
                 return self.show();
             }
         };
+        self.forget_undone_lines();
         let old_duration = self.project.borrow().duration_us;
         let clip = project
             .edit
@@ -865,6 +916,7 @@ impl EditorWindow {
                 ("thumbnail", e.ui.get_thumbnail_open()),
                 ("markers", e.ui.get_markers_open()),
                 ("blur", e.ui.get_blur_open()),
+                ("transcript", e.ui.get_tr_open()),
             ]
             .into_iter()
             .filter(|(_, open)| !open)
@@ -994,6 +1046,9 @@ impl EditorWindow {
         if let Some(cancel) = self.pauses_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
+        // A line being corrected is kept, as when clicking elsewhere.
+        self.finish_correcting();
+        self.stop_transcribing();
         if let Some(job) = self.adding.take() {
             job.cancel.store(true, Ordering::SeqCst);
             // Copied, but not added yet: it never will be.
@@ -1672,6 +1727,7 @@ impl EditorWindow {
     }
 
     fn undo_redo(&self, undo: bool) {
+        self.finish_correcting();
         let (from, to) = if undo {
             (&self.undo, &self.redo)
         } else {
@@ -1718,6 +1774,13 @@ impl EditorWindow {
                 to.borrow_mut().push(Step::Voiceovers(now));
                 self.save();
                 self.reload_keeping_place();
+            }
+            Step::Line(voice, start, text, edited) => {
+                if let Some(back) = self.set_line_text(voice, start, text, edited) {
+                    to.borrow_mut().push(back);
+                    self.ui.set_can_undo(!self.undo.borrow().is_empty());
+                    self.ui.set_can_redo(!self.redo.borrow().is_empty());
+                }
             }
             Step::Added(Added {
                 at,
@@ -1937,6 +2000,7 @@ impl EditorWindow {
         prepared: visor_media::import::Prepared,
         place: Option<Micros>,
     ) -> Vec<Micros> {
+        self.forget_undone_lines();
         let (at, before) = {
             let p = self.project.borrow();
             (p.duration_us, p.edit.clone())
@@ -2069,9 +2133,12 @@ impl EditorWindow {
             tracing::error!("saving project.json failed: {e}");
             *self.save_error.borrow_mut() = Some(e.to_string());
         }
+        // Undoing can take out something that was transcribed, or put it back.
+        let _ = self.save_transcript();
     }
 
     fn refresh_edit_ui(&self) {
+        self.show_transcript();
         self.show_voiceovers();
         self.show_voice_bars();
         let project = self.project.borrow();
@@ -2291,6 +2358,7 @@ impl EditorWindow {
         };
         self.ui.set_playing(playing);
         self.ui.set_position(self.timeline_pos(pos));
+        self.show_playing_line(pos);
         // Times as they will be in the export, after cuts and speed.
         let label = {
             let p = self.project.borrow();
@@ -2397,6 +2465,7 @@ impl EditorWindow {
             size: self.ui.get_export_resolution(),
             reduce_noise: self.ui.get_export_denoise(),
             even_volume: self.ui.get_export_normalize(),
+            subtitles: self.ui.get_export_subtitles(),
         };
         // The next editor starts with these choices.
         {
@@ -2406,6 +2475,7 @@ impl EditorWindow {
             settings.export_resolution = choice.size;
             settings.export_denoise = choice.reduce_noise;
             settings.export_normalize = choice.even_volume;
+            settings.export_subtitles = choice.subtitles;
             settings.save();
         }
         if let Err(e) = self.export_with(choice, None) {
@@ -2441,15 +2511,23 @@ impl EditorWindow {
         if self.export.borrow().is_some() || self.adding.borrow().is_some() {
             return Err("Busy".into());
         }
+        self.finish_correcting();
         self.control().pause();
         let (options, _) = choice.options();
         let project = self.project.borrow().clone();
-        let out = export_path(&self.dir, &project, options.format.extension())
-            .map_err(|e| format!("Export failed: {e}"))?;
+        let srt = choice.srt(&project, &self.transcript.borrow());
+        let out = export_path(
+            &self.dir,
+            &project,
+            options.format.extension(),
+            srt.is_some(),
+        )
+        .map_err(|e| format!("Export failed: {e}"))?;
         let job = ExportJob {
             out: out.clone(),
             reply,
             choice,
+            subtitles: srt.is_some(),
             cancel: Arc::new(AtomicBool::new(false)),
             progress: Arc::new(AtomicU32::new(0)),
             result: Arc::new(Mutex::new(None)),
@@ -2467,7 +2545,11 @@ impl EditorWindow {
                 &options,
                 &mut |p| progress.store(p.to_bits(), Ordering::Relaxed),
                 &cancel,
-            );
+            )
+            .and_then(|()| match &srt {
+                Some(srt) => crate::app::speech::write_subtitles(&out, srt),
+                None => Ok(()),
+            });
             *result.lock().unwrap() = Some(r);
         });
         self.ui.set_exporting(true);
@@ -2629,6 +2711,9 @@ impl EditorWindow {
                     detail.push(util::file_size(meta.len()));
                 }
                 detail.push(util::clock(self.project.borrow().output_duration()));
+                if job.subtitles {
+                    detail.push("Subtitle file".into());
+                }
                 self.ui.set_export_done(true);
                 self.ui.set_export_status(format!("Saved {name}").into());
                 self.ui.set_export_name(name.into());
@@ -3439,18 +3524,24 @@ fn sanitize(title: &str) -> String {
 /// `dir/name.ext`, or `dir/name 2.ext`, … if taken. Any entry counts as
 /// taken, including a dangling symlink, which FFmpeg would write through.
 fn unique_path(dir: &Path, name: &str, ext: &str) -> PathBuf {
-    unique_path_besides(dir, name, ext, &[])
+    unique_path_besides(dir, name, &[ext], &[])
 }
 
-/// [`unique_path`], also skipping the paths in `taken`.
-fn unique_path_besides(dir: &Path, name: &str, ext: &str, taken: &[PathBuf]) -> PathBuf {
-    let mut path = dir.join(format!("{name}.{ext}"));
+/// [`unique_path`] with the first of `exts`, for a name that's free with all
+/// of them, also skipping the paths in `taken`.
+fn unique_path_besides(dir: &Path, name: &str, exts: &[&str], taken: &[PathBuf]) -> PathBuf {
+    let mut stem = name.to_string();
     let mut n = 2;
-    while path.symlink_metadata().is_ok() || taken.contains(&path) {
-        path = dir.join(format!("{name} {n}.{ext}"));
+    loop {
+        let path = |ext: &str| dir.join(format!("{stem}.{ext}"));
+        if !exts.iter().any(|e| path(e).symlink_metadata().is_ok())
+            && !taken.contains(&path(exts[0]))
+        {
+            return path(exts[0]);
+        }
+        stem = format!("{name} {n}");
         n += 1;
     }
-    path
 }
 
 /// When a blur is in the video: the whole of it, a stretch in the video's
@@ -4322,6 +4413,7 @@ mod tests {
             size,
             reduce_noise,
             even_volume,
+            subtitles: false,
         };
         let mp4 = c(0, 2, true, false).summary(true);
         assert_eq!(mp4, ["MP4", "720p", "Background noise reduced"]);
@@ -4334,6 +4426,33 @@ mod tests {
     }
 
     #[test]
+    fn subtitles_are_written_if_wanted_and_there_are_any() {
+        let p = Project::new("a", "", 10_000_000);
+        let mut t = visor_core::Transcript::default();
+        let mut c = ExportChoice {
+            format: 0,
+            size: 0,
+            reduce_noise: false,
+            even_volume: false,
+            subtitles: true,
+        };
+        assert_eq!(c.srt(&p, &t), None);
+        t.lines.push(visor_core::transcript::Line {
+            start_us: 1_000_000,
+            end_us: 2_000_000,
+            text: "Hello.".into(),
+            voice: None,
+            edited: false,
+        });
+        assert!(c.srt(&p, &t).unwrap().contains("Hello."));
+        c.format = 3;
+        assert_eq!(c.srt(&p, &t), None);
+        c.format = 0;
+        c.subtitles = false;
+        assert_eq!(c.srt(&p, &t), None);
+    }
+
+    #[test]
     fn export_names_are_safe_and_unique() {
         assert_eq!(sanitize(" Demo: a/b? "), "Demo- a-b-");
         assert_eq!(sanitize("  "), "Recording");
@@ -4341,10 +4460,17 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("x.mp4"), b"").unwrap();
         assert_eq!(unique_path(&dir, "x", "mp4"), dir.join("x 2.mp4"));
+        // Its subtitles go by the same name: neither may be there.
+        std::fs::write(dir.join("w.srt"), b"").unwrap();
+        assert_eq!(unique_path(&dir, "w", "mp4"), dir.join("w.mp4"));
+        assert_eq!(
+            unique_path_besides(&dir, "w", &["mp4", "srt"], &[]),
+            dir.join("w 2.mp4")
+        );
         // Names of exports still being set up count too.
         let busy = [dir.join("z.gif")];
         assert_eq!(
-            unique_path_besides(&dir, "z", "gif", &busy),
+            unique_path_besides(&dir, "z", &["gif"], &busy),
             dir.join("z 2.gif")
         );
         #[cfg(unix)]

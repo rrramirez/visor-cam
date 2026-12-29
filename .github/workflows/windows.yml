@@ -18,6 +18,9 @@ jobs:
       CARGO_TERM_COLOR: always
       # Link the C runtime into visor.exe so it doesn't need the VC++ redistributable.
       RUSTFLAGS: -C target-feature=+crt-static
+      # The same for the speech engine's C++, or the two don't link.
+      CMAKE_POLICY_DEFAULT_CMP0091: NEW
+      CMAKE_MSVC_RUNTIME_LIBRARY: MultiThreaded
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -40,14 +43,15 @@ jobs:
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
         with:
-          msystem: MINGW64
-          update: false
+          msystem: UCRT64
+          # Else its packages are newer than the keys it checks them with.
+          update: true
           install: >-
             make diffutils
-            mingw-w64-x86_64-gcc mingw-w64-x86_64-nasm mingw-w64-x86_64-pkgconf
-            mingw-w64-x86_64-x264 mingw-w64-x86_64-libvpx mingw-w64-x86_64-opus
-            mingw-w64-x86_64-aom mingw-w64-x86_64-ffnvcodec-headers
-            mingw-w64-x86_64-amf-headers
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-nasm mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-x264 mingw-w64-ucrt-x86_64-libvpx mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-aom mingw-w64-ucrt-x86_64-ffnvcodec-headers
+            mingw-w64-ucrt-x86_64-amf-headers
 
       - name: Build minimal FFmpeg
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'

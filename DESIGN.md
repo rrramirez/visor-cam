@@ -36,6 +36,7 @@ License: **GPL-3.0-or-later**.
 | UI                 | [Slint](https://slint.dev) (GPLv3 option) | Native rendering (femtovg/Skia), no webview. Transparent, frameless, always-on-top windows for the overlay, bubble and control bar. |
 | Tray / menu bar    | `tray-icon` + `muda`                      | Same crates Tauri uses, but standalone. |
 | Encode / decode / export | FFmpeg (libav*) via `ffmpeg-next`  | Hardware encoders: VideoToolbox (macOS), NVENC/QSV/AMF (Windows), VAAPI (Linux). x264 / libvpx / SVT-AV1 software fallbacks. GPL build is fine because Visor is GPL. |
+| Speech to text     | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) via `whisper-rs` | Runs on this computer: Metal on macOS, the processor elsewhere (x86 needs AVX2). Models are downloaded once, when the user says so. See [docs/transcripts.md](docs/transcripts.md). |
 | macOS capture      | ScreenCaptureKit via `screencapturekit`   | Display, window, app and area (`sourceRect`). System and per-app audio come from a second, audio-only stream with its own content filter (all apps except Visor, or one app). Minimum macOS 14. |
 | Windows capture    | Windows.Graphics.Capture via `windows-capture` | Display, window, area (GPU crop); an App target records the app's largest window. Audio: WASAPI process loopback (`wasapi`) — all apps except Visor, or one app (Win10 2004+). See `crates/visor-capture/src/windows.rs`. |
 | Linux capture      | xdg-desktop-portal ScreenCast (`ashpd`) + PipeWire (`pipewire`) | Works on both Wayland and X11 desktops with a portal. The portal's picker selects window/display (an App target records one window the user picks); Area crops the chosen monitor. System audio comes from PipeWire directly: the default sink monitor, or per-app by linking the app's output stream nodes (matched by `application.process.id`, including child processes) to Visor's capture stream. See `crates/visor-capture/src/linux.rs`. |
@@ -81,6 +82,8 @@ portal + GStreamer).
   Backends push timestamped frames and audio buffers into channels.
 - `visor-media`: FFmpeg wrapper. Covers per-track writers used while recording,
   decoders, the editor's preview player, thumbnails/waveforms, and export.
+- `visor-speech`: hears speech in a recording with whisper.cpp and downloads its
+  models. See [docs/transcripts.md](docs/transcripts.md).
 - `visor-recorder`: the recording engine shared by the app and the CLI. Starts
   capture, subscribes to the mic/camera streams, and runs one writer thread
   per track on a shared pause-aware clock. Can start paused so capture warms
@@ -129,6 +132,7 @@ portal + GStreamer).
   screen-2.mp4 …    # a take recorded onto it later (Record more), likewise
   screen-3.mov      # a video added to it (Add video), picture and sound
   screen-4.mp4      # an image added to it, drawn as a video
+  transcript.json   # what's said in it, once transcribed
   exports/
     Untitled.mp4
 ```
@@ -253,7 +257,7 @@ their permissions across updates.
 
 - Windows and Linux backends need testing on real machines.
 - AV1 export links Homebrew's SVT-AV1 dylib (3 MB; Homebrew ships no static
-  build). Building SVT-AV1 statically would need `cmake`.
+  build). SVT-AV1 could be built statically with `cmake`.
 - App capture on Windows and Linux records one window, not every window of
   the app.
 - Linux per-app audio links PipeWire nodes outside the portal, which needs
@@ -263,4 +267,6 @@ their permissions across updates.
   files stay in the folder).
 - Dropping videos on the editor relies on winit's file drop events, which
   winit doesn't deliver on Wayland; there, *Add video…*'s pickers do it.
+- Transcripts don't tell speakers apart, a line's timing can't be changed, and
+  subtitles are a file beside the video, not drawn in it.
 - No global hotkeys and no per-track volume in the editor yet (not chosen for v1).

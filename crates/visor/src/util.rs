@@ -14,6 +14,15 @@ pub fn clock(us: Micros) -> String {
     }
 }
 
+/// `s` with its first letter in upper case, to stand as a sentence.
+pub fn capitalized(s: String) -> String {
+    let mut letters = s.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => s,
+    }
+}
+
 /// Human file size: `840 KB`, `12.4 MB`, `1.2 GB` (decimal units, like Finder).
 pub fn file_size(bytes: u64) -> String {
     let b = bytes as f64;

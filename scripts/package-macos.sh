@@ -15,7 +15,7 @@
 # opened with right-click → Open the first time.
 #
 # Requires: Rust, Xcode command line tools, Homebrew `x264 libvpx opus
-# svt-av1 pkgconf`.
+# svt-av1 pkgconf cmake`.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -46,8 +46,29 @@ sparkle="$root/target/sparkle/Sparkle.framework"
 echo "==> Building visor $version (release)"
 # A separate target dir keeps dev builds linked against Homebrew's FFmpeg.
 export CARGO_TARGET_DIR="$root/target/package"
-PKG_CONFIG_PATH="$ffmpeg_prefix/lib/pkgconfig" PKG_CONFIG_LIBDIR="$ffmpeg_prefix/lib/pkgconfig" \
-    cargo build --release -p visor
+build() {
+    PKG_CONFIG_PATH="$ffmpeg_prefix/lib/pkgconfig" PKG_CONFIG_LIBDIR="$ffmpeg_prefix/lib/pkgconfig" \
+        cargo build --release -p visor
+}
+# The macOS versions newer than Visor's oldest that the speech engine is built
+# for. Such a library links what older ones don't have, and then Visor doesn't
+# start there at all.
+oldest="$(sed -n '/LSMinimumSystemVersion/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' packaging/macos/Info.plist)"
+[ -n "$oldest" ] || { echo "error: no LSMinimumSystemVersion in Info.plist" >&2; exit 1; }
+too_new() {
+    find "$CARGO_TARGET_DIR/release/build" -path '*whisper-rs-sys*/out/lib/*.a' -exec otool -l {} + |
+        awk -v oldest="$oldest" '$1 == "minos" && $2 + 0 > oldest + 0 {print $2}' | sort -u
+}
+build
+# Cargo doesn't build it again when only the oldest macOS changed.
+if [ -n "$(too_new)" ]; then
+    cargo clean --release -p whisper-rs-sys
+    build
+fi
+[ -z "$(too_new)" ] || {
+    echo "error: the speech engine is built for macOS $(too_new), not $oldest" >&2
+    exit 1
+}
 
 echo "==> Assembling $app"
 rm -rf "$app"

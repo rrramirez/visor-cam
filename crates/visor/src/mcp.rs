@@ -21,8 +21,10 @@ setting up something that shouldn't be seen, and as soon as a step fails or you 
 need to retry or think, then resume_recording once the next step is ready to show. \
 After stopping, find_dead_time lists stretches where nothing happens, and \
 remove_from_recording removes those and others that went wrong (marker times help find \
-them; view_frame shows what was on screen at a moment, to check before removing it); \
-then open_recording hands the result to the user. \
+them; view_frame shows what was on screen at a moment, to check before removing it). \
+To cut by what was said, transcribe_recording and get_transcript give each line with \
+its recorded seconds. Finally \
+open_recording hands the result to the user. \
 Visor's own windows are never recorded, but your terminal or chat window is if it's \
 on the recorded screen: record a single window or app to keep it out. \
 The user must turn on agent control in Visor's Preferences first; if a tool says it \
@@ -344,8 +346,47 @@ fn tool_list() -> Value {
                     "size": {"type": "string", "enum": ["original", "1080p", "720p"]},
                     "reduce_noise": {"type": "boolean"},
                     "even_volume": {"type": "boolean"},
+                    "subtitles": {"type": "boolean", "description": "Also save the transcript as subtitles, a .srt file beside the video (subtitle_file). Needs a transcript (transcribe_recording); not for GIF."},
                     "folder": folder_schema(),
                 },
+            },
+        },
+        {
+            "name": "transcribe_recording",
+            "description": "Writes down everything that's said in a recording (microphone, computer sound, added videos and voiceovers), on this computer, and returns it as get_transcript does. Only what isn't transcribed yet is listened to. Takes a few seconds per minute of speech, more on a computer without a fast graphics chip; if this call ends first it carries on, and get_transcript says in_progress until it's done. Needs Visor's speech model, which only the user can download, in Visor's Preferences.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "language": {"type": "string", "description": "The language spoken: its English name or two-letter code, or \"detect\". Left out: the user's choice for this recording, else detected."},
+                    "again": {"type": "boolean", "description": "Make the whole transcript anew, in another language say. Lines corrected by hand are lost. Default false."},
+                    "folder": folder_schema(),
+                },
+            },
+        },
+        {
+            "name": "get_transcript",
+            "description": "What's said in the video as it's now edited, line by line, or only where find is said. Each line has its number, start_seconds and end_seconds in the edited video, its text, and recorded: the stretches it plays over in recorded seconds, ready to be ranges in remove_from_recording. To cut lines that follow each other, remove from the first one's start to the last one's end, so the pauses between them go too. transcribed is false before transcribe_recording; not_transcribed is what was added since.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "find": {"type": "string", "description": "Words to look for, in any case and whatever the punctuation; they may run over several lines. Each place is in found, with its lines and the recorded stretches to remove to cut them."},
+                    "folder": folder_schema(),
+                },
+            },
+            "annotations": {"readOnlyHint": true},
+        },
+        {
+            "name": "edit_transcript",
+            "description": "Corrects the text of a transcript line, a misheard name say; subtitles use it too. number is as get_transcript lists it now: cuts change the numbers. The video itself doesn't change. Returns the transcript as get_transcript does.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["correct"]},
+                    "number": {"type": "integer", "minimum": 1},
+                    "text": {"type": "string"},
+                    "folder": folder_schema(),
+                },
+                "required": ["action", "number", "text"],
             },
         },
         {

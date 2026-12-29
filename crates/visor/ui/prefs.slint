@@ -1,4 +1,4 @@
-import { ComboBox, LineEdit, Switch } from "std-widgets.slint";
+import { ComboBox, LineEdit, ProgressIndicator, ScrollView, Switch } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
 import { PillButton, SectionLabel } from "widgets.slint";
 
@@ -17,7 +17,8 @@ component Field inherits HorizontalLayout {
 export component Preferences inherits Window {
     title: "Visor Preferences";
     width: 520px;
-    height: root.updates-available ? 700px : 600px;
+    preferred-height: min(760px, content.preferred-height);
+    min-height: 400px;
     background: Theme.bg;
     default-font-size: Theme.font;
 
@@ -37,10 +38,26 @@ export component Preferences inherits Window {
     in property <bool> updates-available;
     in-out property <bool> release-candidates;
     in property <string> version;
+    // Transcripts: which speech model, by name and size, and what there is
+    // of it: 0 not downloaded, 1 downloading, 2 here.
+    in property <[string]> models;
+    in-out property <int> model;
+    in property <int> model-state;
+    in property <float> model-progress;
+    in property <string> model-note;
+    in-out property <bool> transcribe-new;
+    callback download-model();
+    callback cancel-download();
+    callback delete-model();
     callback choose-folder();
     callback changed();
 
-    VerticalLayout {
+    scroll := ScrollView {
+    content-width: self.visible-width;
+    content-height: max(self.visible-height, content.preferred-height);
+    content := VerticalLayout {
+        width: scroll.visible-width;
+        height: max(scroll.visible-height, self.preferred-height);
         padding: 22px;
         spacing: 16px;
 
@@ -142,6 +159,62 @@ export component Preferences inherits Window {
             }
         }
 
+        SectionLabel { text: "TRANSCRIPTS"; }
+        Field {
+            label: "Speech model";
+            VerticalLayout {
+                spacing: 6px;
+                ComboBox {
+                    model: root.models;
+                    current-index <=> root.model;
+                    selected => { root.changed(); }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    if root.model-state == 1: ProgressIndicator {
+                        y: (parent.height - self.height) / 2;
+                        progress: root.model-progress;
+                    }
+                    if root.model-state != 1: Text {
+                        text: root.model-note != "" ? root.model-note
+                            : root.model-state == 2 ? "Downloaded. It turns speech into text on this computer."
+                            : "Downloaded once, then it works offline.";
+                        color: root.model-note != "" ? Theme.warning : Theme.faint;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                    PillButton {
+                        horizontal-stretch: 0;
+                        text: root.model-state == 0 ? "Download" : root.model-state == 1 ? "Cancel" : "Delete";
+                        font-size: Theme.font-small;
+                        clicked => {
+                            if (root.model-state == 0) { root.download-model(); }
+                            else if (root.model-state == 1) { root.cancel-download(); }
+                            else { root.delete-model(); }
+                        }
+                    }
+                }
+            }
+        }
+        Field {
+            label: "New recordings";
+            VerticalLayout {
+                spacing: 4px;
+                Switch {
+                    text: "Transcribe them when they open";
+                    checked <=> root.transcribe-new;
+                    toggled => { root.changed(); }
+                }
+                if root.transcribe-new && root.model-state != 2: Text {
+                    text: "Starts once the speech model is downloaded.";
+                    color: Theme.warning;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
         if root.updates-available: SectionLabel { text: "UPDATES"; }
         if root.updates-available: Field {
             label: "Early versions";
@@ -168,5 +241,6 @@ export component Preferences inherits Window {
             font-size: Theme.font-small;
             horizontal-alignment: center;
         }
+    }
     }
 }

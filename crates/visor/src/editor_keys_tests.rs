@@ -39,6 +39,10 @@ fn editor() -> (Editor, Rc<RefCell<Vec<&'static str>>>) {
         on_rename_marker "rename" (_i, _t);
         on_cancel_voiceover "cancel voiceover" ();
         on_stop_voiceover "stop voiceover" ();
+        on_delete_lines "delete lines" ();
+        on_step_line "step line" (_by, _shift);
+        on_clear_lines "clear lines" ();
+        on_correct_line "correct" (_i, _t);
     }
     ui.show().unwrap();
     ui.window()
@@ -149,4 +153,66 @@ fn no_key_takes_the_keyboard_from_the_export_message() {
     assert_eq!(done.take(), ["marker"]);
     press(&ui, Key::Escape);
     assert!(!ui.get_export_card());
+}
+
+#[test]
+fn selected_transcript_lines_take_the_keys_that_act_on_them() {
+    let (ui, done) = editor();
+    let lines = vec![crate::TranscriptLine::default(); 3];
+    ui.set_tr_lines(slint::ModelRc::new(slint::VecModel::from(lines)));
+    ui.set_tr_made(true);
+    ui.set_has_audio(true);
+    // None selected: the keys do what they always do.
+    press(&ui, Key::Backspace);
+    assert_eq!(done.take(), ["delete"]);
+
+    ui.set_tr_chosen(1);
+    ui.set_tr_one(1);
+    update_timers_and_animations();
+    for key in [Key::UpArrow, Key::DownArrow, Key::Backspace] {
+        press(&ui, key);
+    }
+    press(&ui, " ");
+    assert_eq!(
+        done.take(),
+        ["step line", "step line", "delete lines", "play"]
+    );
+    press(&ui, Key::Escape);
+    assert_eq!(done.take(), ["clear lines"]);
+
+    // Return corrects the one selected, and only with one.
+    ui.set_tr_chosen(2);
+    ui.set_tr_one(-1);
+    press(&ui, Key::Return);
+    assert_eq!(ui.get_tr_editing(), -1);
+    ui.set_tr_chosen(1);
+    ui.set_tr_one(1);
+    press(&ui, Key::Return);
+    assert_eq!(ui.get_tr_editing(), 1);
+    press(&ui, "x");
+    // Something else takes the keyboard: what was typed is kept.
+    ui.invoke_focus_name();
+    update_timers_and_animations();
+    assert_eq!(done.take(), ["correct"]);
+    assert_eq!(ui.get_tr_editing(), -1);
+
+    // Before the lines are used or change, what's typed so far is kept.
+    press(&ui, Key::Return); // out of the field
+    done.take();
+    press(&ui, Key::Return);
+    press(&ui, "y");
+    ui.invoke_finish_correcting(true);
+    assert_eq!(done.take(), ["correct"]);
+    // Given up with Escape, it isn't.
+    press(&ui, Key::Return); // out of the field
+    done.take();
+    press(&ui, Key::Return);
+    press(&ui, "z");
+    press(&ui, Key::Escape);
+    assert_eq!(done.take(), [""; 0]);
+
+    // Nor while they're all about to be replaced.
+    ui.set_tr_remaking(true);
+    press(&ui, Key::Return);
+    assert_eq!(ui.get_tr_editing(), -1);
 }

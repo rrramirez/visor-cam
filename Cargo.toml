@@ -13,6 +13,7 @@ visor-core = { path = "crates/visor-core" }
 visor-capture = { path = "crates/visor-capture" }
 visor-media = { path = "crates/visor-media" }
 visor-recorder = { path = "crates/visor-recorder" }
+visor-speech = { path = "crates/visor-speech" }
 
 anyhow = "1"
 thiserror = "2"
@@ -28,6 +29,10 @@ ffmpeg-next = "9.0.0"
 # unoptimized is too slow to judge playback or exports by.
 [profile.dev.package.visor-media]
 opt-level = 2
+
+# A downloaded speech model is hundreds of MB to check.
+[profile.dev.package.sha2]
+opt-level = 3
 
 [profile.release]
 # Smaller app bundle: drop debug info and let LTO drop unused code. Symbol

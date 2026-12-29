@@ -9,6 +9,7 @@ pub mod media;
 pub mod project;
 pub mod still;
 pub mod time;
+pub mod transcript;
 
 pub use clock::MediaClock;
 pub use config::{AudioConfig, CaptureTarget, RecordingConfig, Rect};
@@ -19,6 +20,7 @@ pub use project::{
     Addition, Blur, CameraOverlay, Chapter, Marker, Part, Project, Take, Track, TrackKind, Tracks,
     VoicePiece, Voiceover,
 };
+pub use transcript::Transcript;
 
 /// Microseconds. Every timestamp and duration in Visor uses this unit.
 pub type Micros = u64;

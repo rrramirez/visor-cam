@@ -12,6 +12,8 @@ there.
 - [voiceover.md](voiceover.md): voice and camera recorded over a stretch of
   the video, how they follow clips, ducking the video's sound, the editor's
   recording flow.
+- [transcripts.md](transcripts.md): turning speech into text on this computer,
+  the speech models and their download, how lines follow the edit, subtitles.
 - [agent-tools.md](agent-tools.md): agents' MCP tools and the command line,
   how they find recordings, address things by time, and edit through the editor.
 - [library.md](library.md): the Recordings window, listing, thumbnails,

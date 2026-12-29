@@ -3,8 +3,8 @@
 # codecs, formats and filters Visor uses, with x264, libvpx, Opus and libaom
 # linked in statically. (AV1 uses libaom here: MSYS2's SVT-AV1 is newer than
 # FFmpeg 7.1 supports.) Mirrors scripts/build-ffmpeg-macos.sh. Run in an
-# MSYS2 MINGW64 shell (the Windows workflow does), with these packages:
-#   mingw-w64-x86_64-{gcc,nasm,pkgconf,x264,libvpx,opus,aom,ffnvcodec-headers,amf-headers}
+# MSYS2 UCRT64 shell (the Windows workflow does), with these packages:
+#   mingw-w64-ucrt-x86_64-{gcc,nasm,pkgconf,x264,libvpx,opus,aom,ffnvcodec-headers,amf-headers}
 #   make diffutils
 #
 #   scripts/build-ffmpeg-windows.sh <prefix>
@@ -39,7 +39,7 @@ mkdir -p "$static/lib/pkgconfig"
 # (MSYS2 doesn't translate them in PKG_CONFIG_LIBDIR or inside .pc files).
 static_win="$(cygpath -m "$static")"
 for lib in x264 vpx opus aom winpthread; do
-    cp "/mingw64/lib/lib$lib.a" "$static/lib/"
+    cp "/ucrt64/lib/lib$lib.a" "$static/lib/"
 done
 pc() { # name version libs cflags
     printf 'Name: %s\nDescription: %s\nVersion: %s\nLibs: -L%s/lib %s\nCflags: %s\n' \
@@ -47,13 +47,13 @@ pc() { # name version libs cflags
 }
 # -l:<file> names the archive itself: plain -lvpx lets the linker choose the
 # DLL import library where both exist.
-inc="$(cygpath -m /mingw64/include)"
+inc="$(cygpath -m /ucrt64/include)"
 pc x264 "$(pkg-config --modversion x264)" "-l:libx264.a -l:libwinpthread.a" "-I$inc"
 pc vpx "$(pkg-config --modversion vpx)" "-l:libvpx.a -l:libwinpthread.a" "-I$inc"
 pc opus "$(pkg-config --modversion opus)" "-l:libopus.a" "-I$inc/opus"
 pc aom "$(pkg-config --modversion aom)" "-l:libaom.a -l:libwinpthread.a" "-I$inc"
 # NVENC needs only headers; its .pc has no libraries.
-cp /mingw64/lib/pkgconfig/ffnvcodec.pc "$static/lib/pkgconfig/"
+cp /ucrt64/lib/pkgconfig/ffnvcodec.pc "$static/lib/pkgconfig/"
 
 echo "==> Configuring"
 # MSYS2 sets PKG_CONFIG_PATH to its own folders, which pkg-config searches
