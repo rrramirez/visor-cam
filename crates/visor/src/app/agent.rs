@@ -249,7 +249,11 @@ fn looks_arg(args: &Value) -> Result<agent_edits::Looks, String> {
         looks.name = Some(name.as_str().ok_or("name is text.")?.to_string());
     }
     if let Some(speed) = arg(args, "speed") {
-        looks.speed = Some(speed.as_f64().ok_or("speed is a number, 0.5 to 2.")?);
+        looks.speed = Some(
+            speed
+                .as_f64()
+                .ok_or("speed is a number, 0.5 to 2, in steps of 0.25.")?,
+        );
     }
     // null: back to the first kept frame.
     match args.get("thumbnail_seconds") {
@@ -1054,7 +1058,7 @@ impl App {
         Ok(json!({
             "folder": dir.display().to_string(),
             "recorded_seconds": seconds(project.duration_us),
-            "kept_seconds": seconds(project.edit.duration()),
+            "kept_seconds": seconds(project.edit.kept()),
             "video_seconds": seconds(project.output_duration()),
             "kept": project.edit.ranges().iter().map(|r| [seconds(r.0), seconds(r.1)]).collect::<Vec<_>>(),
             "editor_open": editor.is_some(),
@@ -1280,11 +1284,16 @@ impl App {
     fn agent_edit_clips(&self, args: &Value) -> Result<Value, String> {
         let at = time_arg(args, "at_seconds")?;
         let before = opt_time(args, "before_seconds")?;
-        let action = action_arg(args, &["split", "move", "bring_back"])?;
+        let action = action_arg(args, &["split", "move", "bring_back", "speed"])?;
+        let speed = arg(args, "speed").and_then(Value::as_f64);
+        if action == "speed" && speed.is_none() {
+            return Err("speed is a number, 0.5 to 2, in steps of 0.25.".into());
+        }
         self.agent_change(args, |p| {
             match action.as_str() {
                 "split" => agent_edits::split(p, at),
                 "move" => agent_edits::move_clip(p, at, before),
+                "speed" => agent_edits::set_clip_speed(p, at, speed.unwrap_or(1.0)),
                 _ => agent_edits::bring_back_at(p, at),
             }
             .map(Change::Edit)
@@ -1870,7 +1879,7 @@ fn added_json(
         "folder": dir.display().to_string(),
         "added": added,
         "recorded_seconds": seconds(project.duration_us),
-        "kept_seconds": seconds(project.edit.duration()),
+        "kept_seconds": seconds(project.edit.kept()),
         "video_seconds": seconds(project.output_duration()),
         "kept": project.edit.ranges().iter().map(|r| [seconds(r.0), seconds(r.1)]).collect::<Vec<_>>(),
         "editor_open": editor_open,

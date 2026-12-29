@@ -75,7 +75,7 @@ portal + GStreamer).
 
 - `visor-core`: platform-agnostic types and logic. Includes `Project`
   (serialized to `project.json`), `EditList` (kept ranges as clips in play
-  order; cut, trim, split, move and bring-back operations), `MediaClock` (pause-aware timestamps), and `RecordingConfig`.
+  order, each with its speed; cut, trim, split, move and bring-back operations), `MediaClock` (pause-aware timestamps), and `RecordingConfig`.
   Pure Rust, unit-tested, with no FFI.
 - `visor-capture`: capture traits and per-OS backends behind `cfg(target_os)`.
   Backends push timestamped frames and audio buffers into channels.
@@ -174,7 +174,8 @@ Recordings window are cached in the user's cache folder, not in recordings.
   at the playhead (C) and dragged to move; Selection → Delete / Trim; a
   dimmed part is skipped when playing and exporting, and *Bring back* on
   hover restores it; clip edges trim or bring back part of it; Restore
-  brings everything back in recorded order.
+  brings everything back in recorded order. A clip can have a speed of its
+  own and is as wide as it plays.
 - Edits only mutate `EditList`. **Raw tracks are never modified.**
 - Undo/redo works through snapshots of the `EditList`.
 - More in [`docs/`](docs/README.md): the [edit model](docs/edit-model.md) and
@@ -190,7 +191,8 @@ buffers whole segments of raw frames in memory.)
 
 - Camera: scaled, center-cropped and alpha-blended through an anti-aliased
   circle / rounded-square mask, in Rust, on YUV 4:2:0.
-- Audio: mic + system mixed sample-accurately.
+- Audio: mic + system mixed sample-accurately, each clip stretched to its
+  speed with the pitch kept.
 - Encoders by target:
   - **MP4**: H.264 (x264 `crf 22`, falling back to VideoToolbox / NVENC / QSV
     / VAAPI) + AAC, `+faststart`.

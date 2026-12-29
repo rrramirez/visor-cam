@@ -4,7 +4,7 @@
 //! anyone: it isn't something removed, nor part of how long the recording
 //! is.
 
-use crate::edit::{EditList, Range, Removed};
+use crate::edit::{EditList, Range, Removed, Speed};
 use crate::project::{Blur, MAX_SPEED, Part, Project, TrackKind};
 use crate::{Layout, Micros};
 
@@ -34,6 +34,14 @@ pub fn still_frame(stills: &[Range], t: Micros) -> Option<(Micros, Micros)> {
     let still = stills.iter().find(|s| (s.0..s.1).contains(&t))?;
     let start = t - (t - still.0) % STILL_FRAME;
     Some((start, start + STILL_FRAME))
+}
+
+/// Whether what was removed next to `clip` (`range`) comes back as more of
+/// it, not as a clip of its own: it's right by it, and in the same image
+/// (of those with footage `stills`) or both in none.
+pub(crate) fn joins(clip: Range, range: Range, stills: &[Range]) -> bool {
+    let still = |t: Micros| stills.iter().find(|s| (s.0..s.1).contains(&t));
+    (clip.1 == range.0 || clip.0 == range.1) && still(clip.0) == still(range.0)
 }
 
 /// `range` without the parts of it in `holes` (in order).
@@ -131,12 +139,7 @@ impl Project {
     pub fn bring_back(&self, range: Range) -> Option<EditList> {
         let r = self.removed().into_iter().find(|r| r.range == range)?;
         let clip = *self.edit.ranges().get(r.clip)?;
-        let touches = if r.end {
-            clip.1 == range.0
-        } else {
-            clip.0 == range.1
-        };
-        if touches && self.still_at(clip.0) == self.still_at(range.0) {
+        if joins(clip, range, &self.stills()) {
             let to = if r.end { range.1 } else { range.0 };
             return self
                 .edit
@@ -179,9 +182,9 @@ impl Project {
         self.edit.with_clip_edge_moved_within(bounds, index, end, t)
     }
 
-    /// The edit with everything removed back, in the order it was recorded.
-    /// Images show as long as they do now, or if deleted, as they did at
-    /// first.
+    /// The edit with everything removed back, in the order it was recorded,
+    /// at normal speed. Images keep how much of them shows now, or if
+    /// deleted, showed at first.
     pub fn restored(&self) -> EditList {
         let mut edit = EditList::default();
         let mut at = 0;
@@ -211,10 +214,11 @@ impl Project {
         let mut blurs = self.blurs.clone();
         let fps = self.tracks.screen.as_ref().and_then(|t| t.fps);
         // The last frame seen is up to one of the video's before the edge,
-        // at the fastest it plays, and a blur touching the image's frame
+        // at the fastest it plays (its clip's
+        // speed times the whole video's), and a blur touching the image's frame
         // there is over all of that.
         let frame = 1e6 / f64::from(fps.unwrap_or(30).max(1));
-        let near = (frame * MAX_SPEED).ceil() as Micros + STILL_FRAME;
+        let near = (frame * MAX_SPEED * MAX_SPEED).ceil() as Micros + STILL_FRAME;
         for still in self.stills() {
             let shown = Self::shown_in(&self.edit, still);
             for new in Self::shown_in(after, still)
@@ -241,7 +245,9 @@ impl Project {
 
     /// Whether [`restored`](Self::restored) would change anything.
     pub fn is_cut(&self) -> bool {
-        self.edit.ranges() != self.restored().ranges()
+        let edit = &self.edit;
+        (0..edit.ranges().len()).any(|i| edit.clip_speed(i) != Speed::NORMAL)
+            || edit.ranges() != self.restored().ranges()
     }
 
     /// How long what was recorded is, without the images: the editor's
@@ -633,5 +639,66 @@ mod tests {
         let after = p.restored();
         change(&mut p, after);
         assert_eq!(times(&p.blurs), [Range(0, 5 * S)]);
+    }
+
+    #[test]
+    fn an_image_deleted_next_to_a_sped_up_clip_comes_back_at_its_own_length() {
+        let mut p = demo(None);
+        p.edit.set_clip_speed(0, Speed::nearest(2.0));
+        let before = Layout::of(&p).duration();
+        assert_eq!(before, 13 * S);
+        p.edit.cut(SHOWN.0, SHOWN.1);
+        // Drawn as it would come back, so nothing moves.
+        let l = Layout::of(&p);
+        assert_eq!(l.duration(), before);
+        assert_eq!(l.display(SHOWN.0 + S), 11 * S);
+        p.edit = p.bring_back(SHOWN).unwrap();
+        assert_eq!(p.edit.ranges(), [Range(0, 20 * S), SHOWN]);
+        assert_eq!(p.edit.clip_speed(0), Speed::nearest(2.0));
+        assert_eq!(p.edit.clip_speed(1), Speed::NORMAL);
+        assert_eq!(Layout::of(&p).duration(), before);
+    }
+
+    #[test]
+    fn a_sped_up_image_is_as_wide_as_it_plays_and_keeps_its_speed() {
+        let mut p = demo(Some(5 * S));
+        p.edit.set_clip_speed(1, Speed::nearest(2.0));
+        let l = Layout::of(&p);
+        assert_eq!(l.clip_span(1), Some((5 * S, 6 * S + S / 2)));
+        assert_eq!(l.source(6 * S), (79 * S, true));
+        // What it doesn't show is still at its nearest edge.
+        assert_eq!(l.display(136 * S), 6 * S + S / 2);
+        // Dragged out by its start, which its speed is kept by.
+        p.edit = p.with_clip_edge_moved(1, false, 75 * S).unwrap();
+        assert_eq!(p.edit.clip_speed(1), Speed::nearest(2.0));
+        assert_eq!(Layout::of(&p).clip_span(1), Some((5 * S, 7 * S + S / 2)));
+    }
+
+    #[test]
+    fn a_blur_over_every_frame_of_an_image_at_4x_goes_on() {
+        // At 4×, 30 frames a second are 133 ms of the image apart: the last
+        // one seen can be that long before its edge.
+        let mut p = blurred(&[Range(SHOWN.0, SHOWN.1 - 130_000)]);
+        let i = p.edit.ranges().iter().position(|r| *r == SHOWN).unwrap();
+        p.edit.set_clip_speed(i, Speed::nearest(2.0));
+        p.speed = MAX_SPEED;
+        let after = p.with_clip_edge_moved(i, true, SHOWN.1 + 2 * S).unwrap();
+        assert_eq!(
+            times(&p.carried_blurs(&after)),
+            [Range(SHOWN.0, SHOWN.1 + 2 * S)]
+        );
+    }
+
+    #[test]
+    fn a_recording_with_only_a_clips_speed_changed_can_be_restored() {
+        for clip in [0, 1] {
+            let mut p = demo(None);
+            assert!(!p.is_cut());
+            p.edit.set_clip_speed(clip, Speed::nearest(2.0));
+            assert!(p.is_cut(), "clip {clip}");
+            p.edit = p.restored();
+            assert_eq!(p.edit.clip_speed(clip), Speed::NORMAL);
+            assert!(!p.is_cut());
+        }
     }
 }

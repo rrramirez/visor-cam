@@ -51,6 +51,8 @@ Times are recorded seconds (or M:SS), as marks and status show them:
   info                        everything about it: clips, markers, blurs, exports
   split TIME                  cut the clip at TIME in two
   move TIME [--before TIME]   play the clip at TIME before another (or last)
+  speed TIME X                play the clip at TIME X times as fast (0.5 to 2, in
+                              steps of 0.25), on top of the whole video's speed
   bring-back TIME             bring back the removed stretch at TIME
   marker add TIME [TEXT] | rename TIME TEXT | delete TIME
   blur add X Y W H [--from S] [--to E]    blur an area (fractions of the frame)
@@ -134,8 +136,8 @@ pub fn run(args: &[String]) -> Option<i32> {
                 return Some(2);
             }
         },
-        "info" | "split" | "move" | "bring-back" | "marker" | "blur" | "set" | "export"
-        | "voiceover" => match finish_args(first, rest) {
+        "info" | "split" | "move" | "speed" | "bring-back" | "marker" | "blur" | "set"
+        | "export" | "voiceover" => match finish_args(first, rest) {
             Ok(command) => command,
             Err(e) => {
                 attach_console();
@@ -401,6 +403,12 @@ fn finish_args(name: &str, args: &[String]) -> Result<Value, String> {
                 "bring_back"
             };
             json!({"command": "edit_clips", "action": action, "at_seconds": time(words.first())?})
+        }
+        "speed" => {
+            known(&[])?;
+            let speed = words.get(1).ok_or("speed TIME X")?;
+            json!({"command": "edit_clips", "action": "speed", "at_seconds": time(words.first())?,
+                   "speed": number(speed, "the speed")?})
         }
         "move" => {
             known(&["before"])?;
@@ -950,6 +958,12 @@ mod tests {
             c("move 30 --before 4").unwrap(),
             json!({"command": "edit_clips", "action": "move", "at_seconds": 30.0, "before_seconds": 4.0})
         );
+        assert_eq!(
+            c("speed 1:02 1.5").unwrap(),
+            json!({"command": "edit_clips", "action": "speed", "at_seconds": 62.0, "speed": 1.5})
+        );
+        assert!(c("speed 30").is_err());
+        assert!(c("speed 30 fast").is_err());
         assert_eq!(
             c("bring-back 12").unwrap(),
             json!({"command": "edit_clips", "action": "bring_back", "at_seconds": 12.0})

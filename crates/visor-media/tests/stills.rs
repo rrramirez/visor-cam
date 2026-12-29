@@ -161,6 +161,7 @@ fn images_are_clips_that_fit_the_frame_and_export_where_they_play() {
         end: 12 * S,
         file: Some("out.mp4".into()),
         offset: 0,
+        speed: visor_core::Speed::NORMAL,
     }];
     let peaks = visor_media::preview::waveform(&dir, &[parts.to_vec()], 12 * S, 120).unwrap();
     let loud = |a: usize, b: usize| peaks[a..b].iter().all(|&p| p > 0.1);

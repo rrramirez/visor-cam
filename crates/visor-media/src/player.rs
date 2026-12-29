@@ -20,14 +20,15 @@ use anyhow::{Context, bail};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use ffmpeg_next::{format, frame, software::scaling};
+use visor_core::project::{MAX_SPEED, MIN_SPEED};
 use visor_core::still::still_frame;
 use visor_core::{Blur, EditList, Micros, Project, Range, TrackKind};
 
 use crate::Resampler;
 use crate::audio_writer::{CHANNELS, SAMPLE_RATE};
 use crate::decode::VideoReader;
-use crate::tempo::{self, Tempo};
-use crate::timeline::{AudioMix, FrameCursor, SampleMap, micros_to_samples};
+use crate::soundtrack::Soundtrack;
+use crate::timeline::FrameCursor;
 
 /// Scaling for preview frames, on one thread: playback runs for minutes,
 /// so CPU matters more than latency (seeks are dominated by decoding).
@@ -132,7 +133,7 @@ impl Player {
         } else {
             None
         };
-        let mix = AudioMix::for_project(dir, project)?;
+        let sound = Soundtrack::open(dir, project)?;
 
         let shared = Arc::new(Shared::default());
         let speed = project.speed();
@@ -150,7 +151,7 @@ impl Player {
                 })?;
         }
         let muted = Arc::new(AtomicBool::new(false));
-        let audio_tx = if let Some(mix) = mix {
+        let audio_tx = if let Some(sound) = sound {
             let (tx, rx) = unbounded();
             let edit = edit.clone();
             let clock = clock.clone();
@@ -158,7 +159,7 @@ impl Player {
             thread::Builder::new()
                 .name("visor-player-audio".into())
                 .spawn(move || {
-                    if let Err(e) = audio_loop(mix, edit, clock, rx, muted) {
+                    if let Err(e) = audio_loop(sound, edit, clock, rx, muted) {
                         tracing::warn!("preview audio unavailable: {e:#}");
                     }
                 })?;
@@ -258,9 +259,10 @@ impl Player {
         self.send(Cmd::SetBlurs(blurs));
     }
 
-    /// Plays at `speed` (0.5–2.0) from now on, audio pitch unchanged.
+    /// Plays the whole video at `speed` (0.5–2.0) from now on, its clips'
+    /// own speeds on top, audio pitch unchanged.
     pub fn set_speed(&mut self, speed: f64) {
-        let speed = speed.clamp(tempo::MIN_SPEED, tempo::MAX_SPEED);
+        let speed = speed.clamp(MIN_SPEED, MAX_SPEED);
         {
             let mut c = self.clock.lock().unwrap();
             *c = c.rebased(c.now(), speed);
@@ -348,8 +350,9 @@ fn snap_to_kept(edit: &EditList, t: Micros) -> Micros {
         .unwrap_or(0)
 }
 
-/// Shared playback clock in *output* time (after cuts, before speed), which
-/// advances `speed` times as fast as the wall clock.
+/// Shared playback clock in *output* time (after cuts and clips' own speeds,
+/// before the whole video's), which advances `speed` times as fast as the
+/// wall clock.
 #[derive(Clone, Copy)]
 struct Clock {
     base: Micros,
@@ -542,7 +545,7 @@ fn video_loop(
 const AUDIO_AHEAD: f64 = 0.15;
 
 fn audio_loop(
-    mut mix: AudioMix,
+    mut sound: Soundtrack,
     mut edit: EditList,
     clock: Arc<Mutex<Clock>>,
     rx: Receiver<Cmd>,
@@ -578,11 +581,9 @@ fn audio_loop(
     )?;
     stream.play()?;
 
-    let mut map = SampleMap::new(&edit);
-    let mut tempo = Tempo::new(clock.lock().unwrap().speed)?;
-    let mut stretched = Vec::new();
+    sound.set_speed(clock.lock().unwrap().speed);
     let mut playing = false;
-    // Next output sample to queue.
+    // Next sample of the video to queue.
     let mut cursor = 0i64;
     let ahead = (AUDIO_AHEAD * f64::from(rate)) as usize * usize::from(channels);
     let mut converted = Vec::new();
@@ -604,8 +605,8 @@ fn audio_loop(
             Some(Cmd::Play) => {
                 ring.lock().unwrap().clear();
                 let c = *clock.lock().unwrap();
-                cursor = micros_to_samples(c.now());
-                tempo = Tempo::new(c.speed)?;
+                sound.set_speed(c.speed);
+                cursor = sound.sample_at(c.now());
                 playing = true;
             }
             Some(Cmd::Pause) => {
@@ -614,38 +615,34 @@ fn audio_loop(
             }
             Some(Cmd::Seek(t, _)) => {
                 ring.lock().unwrap().clear();
-                cursor = micros_to_samples(edit.kept_before(t));
-                tempo = Tempo::new(clock.lock().unwrap().speed)?;
+                cursor = sound.sample_at(edit.kept_before(t));
             }
             Some(Cmd::SetSpeed(speed)) => {
                 ring.lock().unwrap().clear();
-                cursor = micros_to_samples(clock.lock().unwrap().now());
-                tempo = Tempo::new(speed)?;
+                sound.set_speed(speed);
+                cursor = sound.sample_at(clock.lock().unwrap().now());
             }
             // Only video draws them.
             Some(Cmd::SetBlurs(_)) => {}
             Some(Cmd::SetEdit(e)) => {
                 edit = e;
-                map = SampleMap::new(&edit);
+                sound.set_edit(&edit);
             }
             None => {}
         }
         if !playing {
             continue;
         }
-        while ring.lock().unwrap().len() < ahead && cursor < map.total {
-            let chunk = 1_024i64.min(map.total - cursor);
-            for (src, len) in map.pieces(cursor, chunk) {
-                stretched.clear();
-                tempo.process(&mix.read(src, len)?, &mut stretched)?;
-                match &mut resampler {
-                    Some(r) => {
-                        converted.clear();
-                        r.process(&stretched, &mut converted)?;
-                        ring.lock().unwrap().extend(converted.iter().copied());
-                    }
-                    None => ring.lock().unwrap().extend(stretched.iter().copied()),
+        while ring.lock().unwrap().len() < ahead && cursor < sound.total() {
+            let chunk = 1_024i64.min(sound.total() - cursor);
+            let samples = sound.read(cursor, chunk as usize)?;
+            match &mut resampler {
+                Some(r) => {
+                    converted.clear();
+                    r.process(&samples, &mut converted)?;
+                    ring.lock().unwrap().extend(converted.iter().copied());
                 }
+                None => ring.lock().unwrap().extend(samples),
             }
             cursor += chunk;
         }

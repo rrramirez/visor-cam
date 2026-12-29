@@ -4,7 +4,7 @@
 //! Output frames are produced at a constant rate along the *output* timeline;
 //! each is mapped back to source time through the edit list, so video and
 //! audio stay aligned across any number of cuts. Audio is mapped sample by
-//! sample.
+//! sample (see `soundtrack`).
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,8 +20,9 @@ use visor_core::{EditList, Micros, Project, TrackKind};
 use crate::audio_writer::{CHANNELS, SAMPLE_RATE};
 use crate::composite::Bubble;
 use crate::decode::{VideoReader, new_ref, reuse_or_alloc};
+use crate::soundtrack::Soundtrack;
 use crate::tempo::Tempo;
-use crate::timeline::{AudioMix, FrameCursor, SampleMap, micros_to_samples};
+use crate::timeline::FrameCursor;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFormat {
@@ -128,14 +129,11 @@ fn run(
     let mut audio = if gif {
         None
     } else {
-        AudioMix::for_project(dir, project)?
+        Soundtrack::open(dir, project)?
     };
 
-    let speed = project.speed();
     let total_frames =
         (u128::from(project.output_duration()) * u128::from(fps)).div_ceil(1_000_000) as u64;
-    // Edit (cut-aware, before speed) time at the end of output frame `k`.
-    let edit_us = |k: u64| (k as f64 * 1e6 / f64::from(fps) * speed) as Micros;
 
     if gif {
         // Pass 1: build a palette from a sample of the frames; neighbouring
@@ -204,10 +202,9 @@ fn run(
     }
     muxer.chapters(&chapters)?;
     muxer.start()?;
-    let segments = SampleMap::new(edit);
-    let mut tempo = Tempo::with_filters(speed, &opts.audio.filters())?;
-    let mut stretched = Vec::new();
-    // Edit-time samples read so far (before the speed change).
+    let mut cleanup = Tempo::with_filters(1.0, &opts.audio.filters())?;
+    let mut cleaned = Vec::new();
+    // Samples of the video's sound read so far.
     let mut audio_read = 0i64;
     // Frames are rendered (decode, scale, composite) on their own thread,
     // so that work overlaps with encoding.
@@ -228,30 +225,26 @@ fn run(
             let frame = rx.recv().context("rendering stopped")??;
             muxer.video(&frame)?;
             drop(frame);
-            if let Some(mix) = &mut audio {
-                // Audio through the end of this frame.
-                let end = segments
-                    .total
-                    .min(micros_to_samples(edit_us(k + 1)))
-                    .max(audio_read);
-                for (src, len) in segments.pieces(audio_read, end - audio_read) {
-                    stretched.clear();
-                    tempo.process(&mix.read(src, len)?, &mut stretched)?;
-                    muxer.audio(&stretched)?;
-                }
+            if let Some(sound) = &mut audio {
+                // Audio through the end of this frame, or the video's.
+                let end = ((k + 1) * u64::from(SAMPLE_RATE) / u64::from(fps)) as i64;
+                let end = sound.total().min(end).max(audio_read);
+                cleaned.clear();
+                let samples = sound.read(audio_read, (end - audio_read) as usize)?;
+                cleanup.process(&samples, &mut cleaned)?;
+                muxer.audio(&cleaned)?;
                 audio_read = end;
             }
             progress((k + 1) as f32 / total_frames as f32);
         }
         Ok(())
     })?;
-    if let Some(mix) = &mut audio {
-        stretched.clear();
-        for (src, len) in segments.pieces(audio_read, segments.total - audio_read) {
-            tempo.process(&mix.read(src, len)?, &mut stretched)?;
-        }
-        tempo.flush(&mut stretched)?;
-        muxer.audio(&stretched)?;
+    if let Some(sound) = &mut audio {
+        cleaned.clear();
+        let rest = (sound.total() - audio_read).max(0) as usize;
+        cleanup.process(&sound.read(audio_read, rest)?, &mut cleaned)?;
+        cleanup.flush(&mut cleaned)?;
+        muxer.audio(&cleaned)?;
     }
     muxer.finish()
 }

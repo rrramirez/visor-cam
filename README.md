@@ -97,9 +97,12 @@ Electron) and FFmpeg. See [DESIGN.md](DESIGN.md) for the architecture.
    - *Remove pauses* finds every stretch of 2 seconds or more where the screen
      stays still and nothing is heard, and removes them all in one step. It
      leaves a moment around what happens, and ignores a spinner or a clock
-     ticking on screen.
-   - **Speed** (0.5×–2×) speeds up or slows down the whole video; speech
-     keeps its pitch. The preview plays at that speed.
+     ticking on screen. A clip's pauses count for as long as they play at
+     its speed.
+   - **Speed** (0.5×–2×) speeds up or slows down the whole video, or only the
+     clip you select, say an install or a long load; a 2× clip in a 1.5×
+     video plays at 3×. Speech keeps its pitch, the preview plays at that
+     speed, and the timeline shows each clip as long as it plays.
    - Drag, resize, reshape, mirror or hide the camera bubble. It starts where
      it was on screen while recording, mirrored as you saw it.
    - **Thumbnail**: *Use frame* picks the frame MP4 exports carry as
@@ -136,9 +139,10 @@ Agents such as Claude Code, Claude Desktop or Cursor can record a demo for
 you: name the recording, start it, mark each step, pause while they set
 something up or retry a step, stop, look at what was recorded, and remove what
 went wrong. They can also finish it off as you would in the editor: rearrange
-clips, name the chapters, blur what's private, set the speed, the camera
-bubble and the thumbnail, and export it, before handing it to you. Turn on **Let AI agents control recording** in Preferences (it's off
-until you do). Recordings an agent starts say *Agent* on the control bar,
+clips, name the chapters, blur what's private, set the speed (of the video
+or of one clip), the camera bubble and the thumbnail, and export it, before
+handing it to you. Turn on **Let AI agents control recording** in Preferences
+(it's off until you do). Recordings an agent starts say *Agent* on the control bar,
 and your own controls and shortcuts keep working.
 
 Add Visor to the agent as an MCP server. The command is shown in
@@ -172,6 +176,7 @@ visor restore                                # bring everything back, in recorde
 visor open                                   # open it in the editor
 visor info                                   # clips, markers, blurs, exports…
 visor split 30; visor move 30 --before 0     # clips
+visor speed 30 2                             # play the clip at 0:30 twice as fast
 visor bring-back 13                          # put back what's removed at 0:13
 visor marker add 42 "Step 3: share"          # markers on a stopped recording
 visor blur add 0.6 0.05 0.35 0.1 --from 5 --to 20   # hide an area (fractions)

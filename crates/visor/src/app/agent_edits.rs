@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 use visor_core::project::{BubbleShape, MAX_SPEED, MIN_SPEED};
-use visor_core::{Blur, EditList, Marker, Micros, Project, Range};
+use visor_core::{Blur, EditList, Marker, Micros, Project, Range, Speed};
 
 /// How close to a time a marker counts as the one at it.
 pub const MARKER_REACH: Micros = 500_000;
@@ -59,6 +59,26 @@ pub fn move_clip(p: &Project, t: Micros, before: Option<Micros>) -> Result<EditL
     if edit == p.edit {
         return Err("It already plays there.".into());
     }
+    Ok(edit)
+}
+
+/// `speed` as the editor sets one, or why not. `what` names it.
+fn speed_step(speed: f64, what: &str) -> Result<Speed, String> {
+    Speed::exact(speed).ok_or_else(|| {
+        format!(
+            "{what} is {MIN_SPEED} to {MAX_SPEED}, in steps of {}.",
+            Speed::STEP
+        )
+    })
+}
+
+/// The edit with the clip at `t` playing at `speed`.
+pub fn set_clip_speed(p: &Project, t: Micros, speed: f64) -> Result<EditList, String> {
+    let speed = speed_step(speed, "A clip's speed")?;
+    let clip = clip_at(&p.edit, t)
+        .ok_or_else(|| format!("No clip plays at {}: it's removed or past the end.", at(t)))?;
+    let mut edit = p.edit.clone();
+    edit.set_clip_speed(clip, speed);
     Ok(edit)
 }
 
@@ -355,10 +375,10 @@ pub fn set_looks(p: &Project, looks: &Looks) -> Result<Project, String> {
         p.title = name.chars().take(200).collect();
     }
     if let Some(speed) = looks.speed {
-        if !(MIN_SPEED..=MAX_SPEED).contains(&speed) {
-            return Err(format!("speed is {MIN_SPEED} to {MAX_SPEED}."));
+        // One kept from before speeds had steps can be given back.
+        if speed != p.speed {
+            p.speed = speed_step(speed, "speed")?.value();
         }
-        p.speed = speed;
     }
     if let Some(thumbnail) = looks.thumbnail {
         if let Some(t) = thumbnail
@@ -523,11 +543,14 @@ pub fn recording_json(
         "folder": folder,
         "name": p.title,
         "recorded_seconds": secs(p.duration_us),
-        "kept_seconds": secs(p.edit.duration()),
+        "kept_seconds": secs(p.edit.kept()),
         "video_seconds": secs(p.output_duration()),
         "speed": p.speed(),
         "frame": size,
         "clips": clips,
+        "clip_speeds": (0..p.edit.ranges().len())
+            .map(|i| p.edit.clip_speed(i).value())
+            .collect::<Vec<_>>(),
         "removed": removed,
         "markers": markers,
         "blurs": blurs,
@@ -815,6 +838,11 @@ mod tests {
             speed: Some(3.0),
             ..Looks::default()
         }));
+        // In the editor's steps.
+        assert!(bad(Looks {
+            speed: Some(1.3),
+            ..Looks::default()
+        }));
         assert!(bad(Looks {
             name: Some("  ".into()),
             ..Looks::default()
@@ -888,6 +916,7 @@ mod tests {
                 start_us: start * S,
                 end_us: end * S,
                 file_us: 0,
+                speed: visor_core::Speed::NORMAL,
             }],
             voice: Some("voice-1.m4a".into()),
             camera: None,
@@ -928,6 +957,36 @@ mod tests {
                 .unwrap_err()
                 .contains("no voiceovers")
         );
+    }
+
+    #[test]
+    fn a_clip_gets_a_speed_of_its_own() {
+        // Clips 12–20, 0–5 and 8–12.
+        let p = demo();
+        let e = set_clip_speed(&p, 14 * S, 2.0).unwrap();
+        assert_eq!(e.ranges(), p.edit.ranges());
+        assert_eq!(e.duration(), 13 * S);
+        let speeds: Vec<f64> = (0..3).map(|i| e.clip_speed(i).value()).collect();
+        assert_eq!(speeds, [2.0, 1.0, 1.0]);
+        // At a clip's start as it's told, that clip.
+        let e = set_clip_speed(&p, 8 * S, 0.5).unwrap();
+        assert_eq!(e.clip_speed(2).value(), 0.5);
+        // Only on the steps the editor has, and only a clip that plays.
+        for bad in [0.25, 2.25, 1.3, f64::NAN] {
+            let why = set_clip_speed(&p, 14 * S, bad).unwrap_err();
+            assert!(why.contains("steps of 0.25"), "{why}");
+        }
+        assert!(set_clip_speed(&p, 6 * S, 2.0).is_err());
+
+        // Told with the clips, in the same order.
+        let mut p = p;
+        p.edit = set_clip_speed(&p, 14 * S, 2.0).unwrap();
+        p.speed = 1.5;
+        let v = recording_json(&p, "/tmp/Demo", &[], false);
+        assert_eq!(v["clip_speeds"], json!([2.0, 1.0, 1.0]));
+        assert_eq!(v["clips"][0], json!([12.0, 20.0]));
+        assert_eq!(v["kept_seconds"], 17.0);
+        assert_eq!(v["video_seconds"], 8.667);
     }
 
     #[test]

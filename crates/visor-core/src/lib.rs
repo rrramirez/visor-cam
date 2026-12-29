@@ -12,7 +12,7 @@ pub mod time;
 
 pub use clock::MediaClock;
 pub use config::{AudioConfig, CaptureTarget, RecordingConfig, Rect};
-pub use edit::{EditList, Range, Removed};
+pub use edit::{EditList, Range, Removed, Speed};
 pub use layout::{Layout, Segment};
 pub use media::{AudioBuffer, PixelFormat, Plane, PlaneData, VideoFrame};
 pub use project::{

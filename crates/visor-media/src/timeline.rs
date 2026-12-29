@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use ffmpeg_next::frame;
-use visor_core::{EditList, Micros};
+use visor_core::{Micros, Part};
 
 use crate::audio_writer::{CHANNELS, SAMPLE_RATE};
 use crate::decode::{AudioReader, VideoReader};
@@ -12,43 +12,12 @@ use crate::decode::{AudioReader, VideoReader};
 const SEEK_THRESHOLD: Micros = 2_000_000;
 const AUDIO_SEEK_THRESHOLD: i64 = 2 * SAMPLE_RATE as i64;
 
+/// Samples kept from before the last ones read: a clip's sound is read a
+/// little past its end (see `soundtrack`), where the next may start.
+const HISTORY: i64 = 2 * SAMPLE_RATE as i64;
+
 pub(crate) fn micros_to_samples(us: Micros) -> i64 {
     (u128::from(us) * u128::from(SAMPLE_RATE) / 1_000_000) as i64
-}
-
-/// Maps output sample positions to source sample positions for an edit list.
-pub(crate) struct SampleMap {
-    /// (output start, source start, length) in samples.
-    ranges: Vec<(i64, i64, i64)>,
-    pub total: i64,
-}
-
-impl SampleMap {
-    pub fn new(edit: &EditList) -> Self {
-        let mut ranges = Vec::new();
-        let mut out = 0;
-        for r in edit.ranges() {
-            let (a, b) = (micros_to_samples(r.0), micros_to_samples(r.1));
-            if b > a {
-                ranges.push((out, a, b - a));
-                out += b - a;
-            }
-        }
-        Self { ranges, total: out }
-    }
-
-    /// Source pieces `(source start, length)` covering output samples
-    /// `[start, start + len)`.
-    pub fn pieces(&self, start: i64, len: i64) -> Vec<(i64, usize)> {
-        let end = start + len;
-        self.ranges
-            .iter()
-            .filter_map(|&(o, s, n)| {
-                let (a, b) = (start.max(o), end.min(o + n));
-                (b > a).then(|| (s + (a - o), (b - a) as usize))
-            })
-            .collect()
-    }
 }
 
 /// Holds the latest decoded frame at or before a requested time, seeking
@@ -195,22 +164,17 @@ impl AudioMix {
         Self { tracks, duck }
     }
 
-    /// The mix of a project's sound: its mic and system audio, lowered
-    /// under voiceovers, and the voiceovers' voice.
-    pub fn for_project(
+    /// The mix of what a project recorded, in source time: its mic and
+    /// system audio, lowered under voiceovers. `None` without either.
+    pub fn recorded(
         dir: &std::path::Path,
         project: &visor_core::Project,
     ) -> anyhow::Result<Option<Self>> {
         use visor_core::TrackKind;
-        let readers = [TrackKind::Mic, TrackKind::System, TrackKind::Voice]
+        let readers = [TrackKind::Mic, TrackKind::System]
             .into_iter()
             .filter(|&k| project.has_track(k))
-            .map(|k| {
-                Ok((
-                    AudioReader::open_parts(dir, &project.parts(k))?,
-                    k != TrackKind::Voice,
-                ))
-            })
+            .map(|k| Ok((AudioReader::open_parts(dir, &project.parts(k))?, true)))
             .collect::<anyhow::Result<Vec<_>>>()?;
         if readers.is_empty() {
             return Ok(None);
@@ -225,7 +189,15 @@ impl AudioMix {
         Ok(Some(Self::with_duck(readers, duck)))
     }
 
-    /// `len` mixed stereo frames starting at source sample `at`.
+    /// The voices of voiceovers, over `parts` in a time of their own.
+    pub fn voices(dir: &std::path::Path, parts: &[Part]) -> anyhow::Result<Self> {
+        let reader = AudioReader::open_parts(dir, parts)?;
+        Ok(Self::with_duck(vec![(reader, false)], None))
+    }
+
+    /// `len` mixed stereo frames starting at source sample `at`. A little
+    /// before the last ones read (`HISTORY`) is still at hand: reading it
+    /// again needs no seek.
     pub fn read(&mut self, at: i64, len: usize) -> anyhow::Result<Vec<f32>> {
         let ch = usize::from(CHANNELS);
         let mut mixed = vec![0f32; len * ch];
@@ -246,15 +218,14 @@ impl AudioMix {
             while !t.ended
                 && (!t.primed || t.start + ((t.buffer.len() / ch) as i64) < at + len as i64)
             {
-                match t.reader.next_chunk()? {
-                    Some((pts, chunk)) => {
-                        let pos = micros_to_samples(pts);
+                match t.reader.next_samples()? {
+                    Some((pos, chunk)) => {
                         if !t.primed {
                             t.start = pos;
                             t.primed = true;
                         } else {
                             let expected = t.start + (t.buffer.len() / ch) as i64;
-                            if pos > expected + 480 {
+                            if pos > expected {
                                 t.buffer.extend(std::iter::repeat_n(
                                     0.0,
                                     (pos - expected) as usize * ch,
@@ -266,13 +237,14 @@ impl AudioMix {
                     None => t.ended = true,
                 }
             }
-            // Drop samples before `at`.
-            if at > t.start {
-                let drop = ((at - t.start) as usize * ch).min(t.buffer.len());
+            // Drop samples well before `at`.
+            if at - HISTORY > t.start {
+                let drop = ((at - HISTORY - t.start) as usize * ch).min(t.buffer.len());
                 t.buffer.drain(..drop);
                 t.start += (drop / ch) as i64;
             }
             let offset = (t.start - at).max(0) as usize * ch;
+            let skip = ((at - t.start).max(0) as usize * ch).min(t.buffer.len());
             match (&self.duck, t.ducked) {
                 (Some(duck), true) => {
                     // The level, looked up per 10 ms block (480 frames):
@@ -281,7 +253,7 @@ impl AudioMix {
                     for (i, (dst, src)) in mixed
                         .iter_mut()
                         .skip(offset)
-                        .zip(t.buffer.iter())
+                        .zip(t.buffer.range(skip..))
                         .enumerate()
                     {
                         let frame = at + ((offset + i) / ch) as i64;
@@ -296,7 +268,7 @@ impl AudioMix {
                     }
                 }
                 _ => {
-                    for (dst, src) in mixed.iter_mut().skip(offset).zip(t.buffer.iter()) {
+                    for (dst, src) in mixed.iter_mut().skip(offset).zip(t.buffer.range(skip..)) {
                         *dst += *src;
                     }
                 }
@@ -312,19 +284,6 @@ impl AudioMix {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sample_map_spans_cuts() {
-        let mut edit = EditList::full(1_000_000); // 48_000 samples
-        edit.cut(250_000, 500_000);
-        let map = SampleMap::new(&edit);
-        assert_eq!(map.total, 36_000);
-        assert_eq!(
-            map.pieces(11_000, 2_000),
-            vec![(11_000, 1_000), (24_000, 1_000)]
-        );
-        assert_eq!(map.pieces(35_000, 5_000), vec![(47_000, 1_000)]);
-    }
 
     /// As the player does when the playhead is put after the last sound
     /// (past a voiceover, say) and then back.
@@ -353,6 +312,7 @@ mod tests {
             end,
             file: file.map(Into::into),
             offset: 0,
+            speed: visor_core::Speed::NORMAL,
         };
         let parts = [
             part(0, 1_000_000, None),
@@ -384,6 +344,85 @@ mod tests {
             read.iter().any(|s| s.abs() > 0.1)
         };
         assert!(loud(2) && !loud(80) && loud(5));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A 440 Hz tone, `secs` long.
+    fn tone(path: &std::path::Path, secs: u64) {
+        let mut w = crate::audio_writer::AudioWriter::create(path).unwrap();
+        for i in 0..secs * 100 {
+            let samples = (0..480)
+                .flat_map(|n| {
+                    let t = (i * 480 + n) as f64 / f64::from(SAMPLE_RATE);
+                    [(0.5 * (t * 440.0 * std::f64::consts::TAU).sin()) as f32; 2]
+                })
+                .collect();
+            let buf = visor_core::AudioBuffer {
+                host_ts: 0,
+                sample_rate: SAMPLE_RATE,
+                channels: CHANNELS,
+                samples,
+            };
+            w.write(&buf, i * 10_000).unwrap();
+        }
+        w.finish(secs * 1_000_000).unwrap();
+    }
+
+    fn part(start: Micros, end: Micros, file: Option<&str>, offset: Micros) -> Part {
+        Part {
+            start,
+            end,
+            file: file.map(Into::into),
+            offset,
+            speed: visor_core::Speed::NORMAL,
+        }
+    }
+
+    #[test]
+    fn a_pieces_sound_ends_where_the_piece_does() {
+        let dir = std::env::temp_dir().join(format!("visor-mix-ends-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        tone(&dir.join("a.m4a"), 10);
+        let mix = |parts: &[Part]| AudioMix::voices(&dir, parts).unwrap();
+        let rate = i64::from(SAMPLE_RATE);
+
+        // One file in 30 pieces, each a whole number of samples but not of
+        // the decoder's chunks: the same as the file read as one.
+        let len = 250_125;
+        let whole = mix(&[part(0, 30 * len, Some("a.m4a"), 0)])
+            .read(0, 7 * rate as usize)
+            .unwrap();
+        let pieces: Vec<Part> = (0..30)
+            .map(|i| part(i * len, (i + 1) * len, Some("a.m4a"), i * len))
+            .collect();
+        let read = mix(&pieces).read(0, 7 * rate as usize).unwrap();
+        let off = read
+            .iter()
+            .zip(&whole)
+            .position(|(a, b)| (a - b).abs() > 0.01);
+        assert_eq!(off, None);
+
+        // A take whose file goes on past it, before one with no sound, and
+        // before one whose sound starts a few ms in.
+        for next in [None, Some("b.m4a")] {
+            if next.is_some() {
+                tone(&dir.join("b.m4a"), 1);
+            }
+            let end = 1_003_000;
+            let mut parts = vec![part(0, end, Some("a.m4a"), 0)];
+            parts.push(part(end, end + 5_000, None, 0));
+            parts.push(part(end + 5_000, 3_000_000, next, 0));
+            let mut mix = mix(&parts);
+            let read = mix.read(0, 2 * rate as usize).unwrap();
+            let from = micros_to_samples(end) as usize * 2;
+            let to = micros_to_samples(end + 5_000) as usize * 2;
+            assert!(read[from - 200..from].iter().any(|s| s.abs() > 0.3));
+            assert!(read[from..to].iter().all(|s| *s == 0.0), "{next:?}");
+            assert_eq!(
+                read[to..to + 9_600].iter().any(|s| s.abs() > 0.3),
+                next.is_some()
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

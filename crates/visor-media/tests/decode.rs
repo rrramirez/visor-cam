@@ -74,6 +74,7 @@ fn part(start: u64, end: u64, file: Option<&str>) -> visor_core::Part {
         end,
         file: file.map(String::from),
         offset: 0,
+        speed: visor_core::Speed::NORMAL,
     }
 }
 
@@ -226,5 +227,50 @@ fn reads_a_phone_video_upright_from_its_first_frame() {
         "{first:?}"
     );
     assert!((samples as i64 - 96_000).abs() < 2_048, "{samples} samples");
+    common::cleanup(&dir);
+}
+
+#[test]
+fn a_part_played_faster_reads_in_the_recordings_time() {
+    // 2 s from 1 s into the files, over 4 s: recorded over a clip at 2×.
+    let dir = temp_dir("part-speed");
+    write_video(&dir.join("vcam.mp4"), 320, 240, 3 * FPS, 128);
+    write_tone_with(&dir.join("voice.m4a"), 3_000_000, |t| {
+        if t < 1_500_000 { 0.0 } else { 0.5 }
+    });
+    let over = |file: &str| visor_core::Part {
+        offset: 1_000_000,
+        speed: visor_core::Speed::nearest(2.0),
+        ..part(1_000_000, 5_000_000, Some(file))
+    };
+    let mut reader = VideoReader::open_parts(
+        &dir,
+        &[
+            part(0, 1_000_000, None),
+            over("vcam.mp4"),
+            part(5_000_000, 6_000_000, None),
+        ],
+        None,
+    )
+    .unwrap();
+    // 2 s into it, a second on in the file: frame 60.
+    reader.seek(3_000_000).unwrap();
+    let (pts, f) = reader.frame_at(3_000_000).unwrap().unwrap();
+    assert!(pts.abs_diff(3_000_000) < 2 * FRAME_US, "{pts}");
+    let shown = luma_between(&f, 0, 320);
+    assert!((shown - f64::from(luma(60))).abs() < 16.0, "{shown}");
+    // Its sound too: heard from the half second in the file, 1 s on.
+    let parts = [
+        part(0, 1_000_000, None),
+        over("voice.m4a"),
+        part(5_000_000, 6_000_000, None),
+    ];
+    let wave = visor_media::preview::waveform(&dir, &[parts.to_vec()], 6_000_000, 60).unwrap();
+    let heard: Vec<bool> = wave.iter().map(|&p| p > 0.3).collect();
+    assert!(heard[21..49].iter().all(|&h| h), "{wave:?}");
+    assert!(
+        !heard[..19].contains(&true) && !heard[51..].contains(&true),
+        "{wave:?}"
+    );
     common::cleanup(&dir);
 }

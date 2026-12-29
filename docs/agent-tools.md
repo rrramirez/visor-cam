@@ -35,14 +35,20 @@ the end is refused, before anything is recorded or copied.
 **Images.** `add_video` takes them too. An image's clip has recorded times like any other,
 with room around it for its edges to be dragged; `added` gives the part that shows.
 `recorded_seconds` is always where recorded time ends (`duration_us`), that room included, as
-agents pass it back as a time (to trim, remove or blur up to the end). How long the recording
-plays is `kept_seconds`, and `video_seconds` at its speed. Its unused footage isn't in `removed`. Agents can shorten an image by removing part of it, but
+agents pass it back as a time (to trim, remove or blur up to the end). How much of the
+recording is kept is `kept_seconds`, and how long the video plays `video_seconds`. Its unused footage isn't in `removed`. Agents can shorten an image by removing part of it, but
 not make it longer.
 
 **Reading.** `get_recording` (`recording_json`) gives the whole state: clips in play order,
 removed stretches and the clip each comes back next to (`EditList::removed`), markers, blurs
 (fractions of the frame), the camera bubble, thumbnail, speed, exports and whether the editor
-is open. Edit tools answer with the same, so an agent sees the result of each step.
+is open. `clip_speeds` lists each clip's own speed, in the order of `clips`. `kept_seconds` is how
+much of the recording is kept, `video_seconds` how long the video plays. Edit tools answer with the same, so an agent sees the result of each step.
+
+**Speeds.** `edit_clips` with `speed` (`visor speed TIME X`) sets a clip's own, and
+`set_recording` the whole video's, which multiplies it. Both take 0.5 to 2 in the editor's
+steps of 0.25 and refuse anything else (`speed_step`) rather than round it. To speed up part of
+a clip, an agent splits it first.
 
 **Changing.** `agent_change` makes a change through the recording's editor when it's open, so
 it shows at once and the user can undo it like their own: the edit, markers and blurs are one

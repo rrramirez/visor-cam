@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{EditList, Micros, RecordingConfig};
+use crate::{EditList, Micros, RecordingConfig, Speed};
 
 pub const PROJECT_FILE: &str = "project.json";
 /// Track files inside a recording folder.
@@ -149,19 +149,25 @@ pub struct VoicePiece {
     pub start_us: Micros,
     pub end_us: Micros,
     pub file_us: Micros,
+    /// How fast the clip it was recorded over played then: its files play
+    /// that much slower than the recording does.
+    #[serde(default, skip_serializing_if = "Speed::is_normal")]
+    pub speed: Speed,
 }
 
 /// How long the video's own sound takes to dip under a voice, and to come
 /// back after it.
 pub const DUCK_FADE: Micros = 150_000;
 
-/// `parts` with `file` (from file time `offset`) laid over `[start, end)`,
-/// splitting what was there.
-fn carve(parts: &mut Vec<Part>, start: Micros, end: Micros, file: &str, offset: Micros) {
+/// `parts` with `file` (from file time `offset`) laid over what `p` covers
+/// up to `end`, splitting what was there.
+fn carve(parts: &mut Vec<Part>, end: Micros, p: &VoicePiece, file: &str, offset: Micros) {
+    let (start, end) = (p.start_us, p.end_us.min(end));
     if end <= start {
         return;
     }
     let mut out = Vec::with_capacity(parts.len() + 2);
+    let speed = p.speed;
     for p in parts.drain(..) {
         if p.end <= start || p.start >= end {
             out.push(p);
@@ -176,7 +182,7 @@ fn carve(parts: &mut Vec<Part>, start: Micros, end: Micros, file: &str, offset: 
         if p.end > end {
             out.push(Part {
                 start: end,
-                offset: p.offset + (end - p.start),
+                offset: p.offset + p.speed.out(end - p.start),
                 ..p.clone()
             });
         }
@@ -186,6 +192,7 @@ fn carve(parts: &mut Vec<Part>, start: Micros, end: Micros, file: &str, offset: 
         end,
         file: Some(file.to_string()),
         offset,
+        speed,
     });
     out.sort_by_key(|p| p.start);
     *parts = out;
@@ -200,6 +207,9 @@ pub struct Part {
     pub file: Option<String>,
     /// The file's time at `start` (see [`Track::start_us`]).
     pub offset: Micros,
+    /// How much faster source time goes by than the file's: more than
+    /// normal in a voiceover recorded over a sped-up clip.
+    pub speed: Speed,
 }
 
 /// Blurs over what was recorded here that last to its end (`recorded_end`)
@@ -483,17 +493,12 @@ impl Project {
                     end: self.duration_us,
                     file: None,
                     offset: 0,
+                    speed: Speed::NORMAL,
                 }];
                 for v in &self.voiceovers {
                     if let Some(voice) = &v.voice {
                         for p in &v.pieces {
-                            carve(
-                                &mut parts,
-                                p.start_us,
-                                p.end_us.min(self.duration_us),
-                                voice,
-                                p.file_us,
-                            );
+                            carve(&mut parts, self.duration_us, p, voice, p.file_us);
                         }
                     }
                 }
@@ -506,13 +511,7 @@ impl Project {
                     if let Some(cam) = &v.camera {
                         for p in &v.pieces {
                             let offset = p.file_us + cam.start_us.unwrap_or(0);
-                            carve(
-                                &mut parts,
-                                p.start_us,
-                                p.end_us.min(self.duration_us),
-                                &cam.file,
-                                offset,
-                            );
+                            carve(&mut parts, self.duration_us, p, &cam.file, offset);
                         }
                     }
                 }
@@ -538,6 +537,7 @@ impl Project {
                 end,
                 file: tracks.get(kind).map(|t| t.file.clone()),
                 offset: tracks.get(kind).and_then(|t| t.start_us).unwrap_or(0),
+                speed: Speed::NORMAL,
             })
             .collect()
     }
@@ -1424,6 +1424,7 @@ mod tests {
             end,
             file: file.map(String::from),
             offset: 0,
+            speed: Speed::NORMAL,
         };
         assert_eq!(
             p.parts(TrackKind::Screen),
@@ -1636,6 +1637,7 @@ mod tests {
                 start_us: 8,
                 end_us: 18,
                 file_us: 0,
+                speed: Speed::NORMAL,
             }],
             voice: Some("voice-1.m4a".into()),
             camera: None,
@@ -1838,6 +1840,7 @@ mod tests {
                     start_us,
                     end_us,
                     file_us,
+                    speed: Speed::NORMAL,
                 })
                 .collect(),
             voice: Some(format!("voice-{n}.m4a")),
@@ -1942,6 +1945,70 @@ mod tests {
     }
 
     #[test]
+    fn a_clips_speed_multiplies_with_the_whole_videos() {
+        const S: Micros = 1_000_000;
+        let mut p = Project::new("Demo", "", 60 * S);
+        p.edit.split(30 * S);
+        p.edit.set_clip_speed(1, Speed::nearest(2.0));
+        p.speed = 1.5;
+        assert_eq!(p.output_duration(), 30 * S);
+        assert_eq!(p.output_time(45 * S), 25 * S);
+        for (at_us, text) in [(15 * S, "One"), (45 * S, "Two")] {
+            let text = text.into();
+            p.markers.push(Marker { at_us, text });
+        }
+        let starts: Vec<_> = p.chapters().iter().map(|c| c.start_us).collect();
+        assert_eq!(starts, [0, 10 * S, 25 * S]);
+        // Saved with it; one without writes none.
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(json.contains(r#""speeds":{"30000000":2.0}"#), "{json}");
+        assert_eq!(serde_json::from_str::<Project>(&json).unwrap(), p);
+        p.edit = EditList::full(60 * S);
+        assert!(!serde_json::to_string(&p).unwrap().contains("speeds"));
+    }
+
+    #[test]
+    fn a_voiceover_recorded_over_a_sped_up_clip_plays_slower_in_source_time() {
+        let mut p = Project::new("Demo", "", 100);
+        let piece = |start_us, end_us, file_us, speed| VoicePiece {
+            start_us,
+            end_us,
+            file_us,
+            speed: Speed::nearest(speed),
+        };
+        let vo = |pieces, n| Voiceover {
+            pieces,
+            voice: Some(voice_file(n)),
+            camera: track("vcam.mp4"),
+            clip_sound: 0.25,
+        };
+        // Over 20–80, played at 2× while it recorded; a later one over a
+        // part of it.
+        p.voiceovers = vec![
+            vo(vec![piece(20, 80, 5, 2.0)], 1),
+            vo(vec![piece(40, 60, 0, 1.0)], 2),
+        ];
+        let parts: Vec<_> = p
+            .parts(TrackKind::Voice)
+            .into_iter()
+            .filter(|p| p.file.is_some())
+            .map(|p| (p.start, p.end, p.offset, p.speed.value()))
+            .collect();
+        assert_eq!(
+            parts,
+            [(20, 40, 5, 2.0), (40, 60, 0, 1.0), (60, 80, 25, 2.0)]
+        );
+        assert_eq!(p.parts(TrackKind::Camera)[1].offset, 5);
+        assert_eq!(p.parts(TrackKind::Camera)[1].speed.value(), 2.0);
+        let json = serde_json::to_string(&p.voiceovers).unwrap();
+        assert_eq!(json.matches("speed").count(), 1, "{json}");
+        assert_eq!(
+            serde_json::from_str::<Vec<Voiceover>>(&json).unwrap(),
+            p.voiceovers
+        );
+    }
+
+    #[test]
     fn frames_of_another_shape_fit_in_the_middle() {
         assert_eq!(fit_rect((800, 800), (1600, 900)), (350, 0, 900, 900));
         assert_eq!(fit_rect((1600, 900), (800, 800)), (0, 174, 800, 450));
@@ -1964,11 +2031,13 @@ mod tests {
                     start_us: 4,
                     end_us: 8,
                     file_us: 0,
+                    speed: Speed::NORMAL,
                 },
                 VoicePiece {
                     start_us: 12,
                     end_us: 14,
                     file_us: 4,
+                    speed: Speed::NORMAL,
                 },
             ],
             voice: Some("voice-1.m4a".into()),
@@ -1980,6 +2049,7 @@ mod tests {
             end,
             file: file.map(String::from),
             offset,
+            speed: Speed::NORMAL,
         };
         assert_eq!(
             p.parts(TrackKind::Voice),
@@ -2028,6 +2098,7 @@ mod tests {
             start_us: 1_000_000,
             end_us: 1_500_000,
             file_us: 0,
+            speed: Speed::NORMAL,
         }];
         assert!((q.clip_sound_gain(1_250_000) - 0.25).abs() < 1e-9);
         assert_eq!(q.clip_sound_gain(500_000), 1.0);
@@ -2043,11 +2114,13 @@ mod tests {
                 start_us: 1_000_000,
                 end_us: 1_500_000,
                 file_us: 0,
+                speed: Speed::NORMAL,
             },
             VoicePiece {
                 start_us: 1_500_000,
                 end_us: 1_900_000,
                 file_us: 500_000,
+                speed: Speed::NORMAL,
             },
         ];
         for t in [1_450_000, 1_499_999, 1_500_000, 1_550_000] {
@@ -2060,6 +2133,7 @@ mod tests {
             start_us: 0,
             end_us: 2_000_000,
             file_us: 0,
+            speed: Speed::NORMAL,
         }];
         both.voiceovers[0].clip_sound = 0.0;
         let mut later = both.voiceovers[0].clone();
@@ -2067,6 +2141,7 @@ mod tests {
             start_us: 500_000,
             end_us: 1_500_000,
             file_us: 0,
+            speed: Speed::NORMAL,
         }];
         later.clip_sound = 1.0;
         both.voiceovers.push(later);

@@ -597,3 +597,59 @@ fn a_frame_up_when_a_blur_starts_is_blurred_all_the_while() {
     );
     cleanup(&dir);
 }
+
+#[test]
+fn clips_export_at_their_own_speeds() {
+    // 0–2 s at 2×, 2–3 s at 0.5×, then 4–6 s as it is; all at 1.25×.
+    let (dir, mut project) = project("export-clip-speeds", 6);
+    project.edit.split(2_000_000);
+    project.edit.cut(3_000_000, 4_000_000);
+    for (clip, speed) in [(0, 2.0), (1, 0.5)] {
+        let speed = visor_core::Speed::nearest(speed);
+        assert!(project.edit.set_clip_speed(clip, speed));
+    }
+    project.speed = 1.25;
+    project.markers = vec![marker(2_500_000, "Slow"), marker(4_500_000, "Plain")];
+    let out = dir.join("out.mp4");
+    export(
+        &dir,
+        &project,
+        &out,
+        &ExportOptions::new(ExportFormat::Mp4),
+        &mut |_| {},
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    // 1 s + 2 s + 2 s, at 1.25×: picture and sound alike.
+    let input = ffmpeg::format::input(&out).unwrap();
+    for s in input.streams().take(2) {
+        let secs = s.duration() as f64 * f64::from(s.time_base());
+        assert!(
+            (secs - 4.0).abs() < 0.06,
+            "{:?}: {secs}",
+            s.parameters().id()
+        );
+    }
+    assert_eq!(
+        chapters(&out),
+        [
+            (0.0, 1.6, "export-clip-speeds".to_string()),
+            (1.6, 2.8, "Slow".to_string()),
+            (2.8, 4.0, "Plain".to_string())
+        ]
+    );
+    let mut reader =
+        VideoReader::open(&out, Some((ffmpeg::format::Pixel::YUV420P, 640, 360))).unwrap();
+    // Output 0.4 s is 1 s in; 1.6 s is 2.5 s; 2.8 s is 4.5 s.
+    for (out_t, src_frame) in [(400_000u64, 30u64), (1_600_000, 75), (2_800_000, 135)] {
+        reader.seek(out_t).unwrap();
+        let (_, f) = reader.frame_at(out_t).unwrap().unwrap();
+        let expected = f64::from(luma(src_frame));
+        assert!(
+            (top_luma(&f) - expected).abs() < 16.0,
+            "at {out_t}: {} vs {expected}",
+            top_luma(&f)
+        );
+    }
+    common::cleanup(&dir);
+}

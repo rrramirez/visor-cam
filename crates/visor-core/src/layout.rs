@@ -2,13 +2,19 @@
 //! the order they play, each with the stretches removed next to it (see
 //! [`EditList::removed`]) shown where they would come back.
 //!
-//! Every moment of the recording has exactly one place on it, so a
-//! position on the timeline ("display time", 0 to the recording's length)
-//! and a source time map one to one, and nothing on it moves when a
-//! stretch is removed or brought back.
+//! A clip is as wide as it plays, and what was removed next to it is drawn
+//! at its speed, as it would come back. Every moment of the recording has
+//! exactly one place on it, so a position on the timeline ("display time",
+//! 0 to [`Layout::duration`]) and a source time map one to one (to the
+//! microsecond or two a sped-up clip rounds by). Nothing on it moves when a
+//! stretch is removed or brought back next to a clip that plays at the speed
+//! it was drawn at; next to one at another speed (its own clip removed
+//! whole, say), it's drawn at that speed, and what's after it moves. An
+//! image removed whole is drawn at 1×, as it comes back as its own clip.
 
 use crate::Micros;
-use crate::edit::{EditList, Range, Removed};
+use crate::edit::{EditList, Range, Removed, Speed};
+use crate::still::joins;
 
 /// A stretch of the timeline: part of clip `clip`, or (not `kept`) a stretch
 /// removed next to it.
@@ -20,11 +26,39 @@ pub struct Segment {
     pub range: Range,
     pub clip: usize,
     pub kept: bool,
+    /// The speed it's drawn at: its clip's, or 1× if it was removed and
+    /// would come back as a clip of its own.
+    pub speed: Speed,
 }
 
 impl Segment {
-    fn end(&self) -> Micros {
-        self.at + self.range.len()
+    /// How wide it is on the timeline.
+    pub fn width(&self) -> Micros {
+        self.speed.played(self.range.len())
+    }
+
+    /// Where it ends on the timeline.
+    pub fn end(&self) -> Micros {
+        self.at + self.width()
+    }
+
+    /// Where source time `t` of it is on the timeline, its very end
+    /// included.
+    pub fn display(&self, t: Micros) -> Micros {
+        if t >= self.range.1 {
+            self.end()
+        } else {
+            self.at + self.speed.out(t.saturating_sub(self.range.0))
+        }
+    }
+
+    /// The source time at timeline position `d` in it (up to its end).
+    fn source(&self, d: Micros) -> Micros {
+        if d >= self.end() {
+            self.range.1
+        } else {
+            (self.range.0 + self.speed.source(d.saturating_sub(self.at))).min(self.range.1 - 1)
+        }
     }
 }
 
@@ -54,13 +88,20 @@ impl Layout {
         let mut segments = Vec::new();
         let mut at = 0;
         let mut push = |range: Range, clip: usize, kept: bool| {
+            // What would come back as a clip of its own comes back at 1×.
+            let speed = if kept || joins(edit.ranges()[clip], range, &stills) {
+                edit.clip_speed(clip)
+            } else {
+                Speed::NORMAL
+            };
             segments.push(Segment {
                 at,
                 range,
                 clip,
                 kept,
+                speed,
             });
-            at += range.len();
+            at += speed.played(range.len());
         };
         for (clip, &range) in edit.ranges().iter().enumerate() {
             let next_to = |end: bool| {
@@ -77,6 +118,8 @@ impl Layout {
                 push(r, clip, false);
             }
         }
+        // Nothing kept: a timeline as long as the recording, empty.
+        let duration = if segments.is_empty() { duration } else { at };
         Self {
             segments,
             stills,
@@ -90,7 +133,8 @@ impl Layout {
     }
 
     /// How long the timeline is: the recording's length, with images as long
-    /// as they show.
+    /// as they show, and its clips (and what was removed next to them) at
+    /// their speeds.
     pub fn duration(&self) -> Micros {
         self.duration
     }
@@ -101,9 +145,9 @@ impl Layout {
         self.segments
             .iter()
             .find(|s| (s.range.0..s.range.1).contains(&t))
-            .map(|s| s.at + (t - s.range.0))
+            .map(|s| s.display(t))
             .or_else(|| self.unused(t))
-            .unwrap_or(self.duration.min(t))
+            .unwrap_or(self.duration)
     }
 
     fn unused(&self, t: Micros) -> Option<Micros> {
@@ -121,7 +165,7 @@ impl Layout {
         self.segments
             .iter()
             .find(|s| d < s.end())
-            .map_or((d, false), |s| (s.range.0 + (d - s.at), s.kept))
+            .map_or((d, false), |s| (s.source(d), s.kept))
     }
 
     /// The source time at timeline position `d` if it plays, or else the
@@ -151,8 +195,9 @@ impl Layout {
             .filter(|s| s.kept)
             .filter_map(|s| {
                 let (x, y) = (a.max(s.at), b.min(s.end()));
-                (y > x).then(|| Range(s.range.0 + (x - s.at), s.range.0 + (y - s.at)))
+                (y > x).then(|| Range(s.source(x), s.source(y)))
             })
+            .filter(|r| !r.is_empty())
             .collect()
     }
 
@@ -223,5 +268,39 @@ mod tests {
         assert_eq!(l.block_span(2), Some((50, 100)));
         assert_eq!(l.block_span(0), Some((0, 20)));
         assert_eq!(l.block_span(3), None);
+    }
+
+    #[test]
+    fn a_clip_is_as_wide_as_it_plays_with_what_was_removed_next_to_it() {
+        // Plays 0–20, then 20–80 at 2× with 60–80 removed, then 80–100.
+        let mut e = EditList::full(100);
+        e.split(20);
+        e.split(80);
+        e.set_clip_speed(1, crate::Speed::nearest(2.0));
+        e.cut(60, 80);
+        let l = Layout::new(&e, 100);
+        let shown: Vec<_> = l.segments().iter().map(|s| (s.at, s.width())).collect();
+        assert_eq!(shown, [(0, 20), (20, 20), (40, 10), (50, 20)]);
+        assert_eq!(l.duration(), 70);
+        assert_eq!(l.clip_span(1), Some((20, 40)));
+        assert_eq!(l.block_span(1), Some((20, 50)));
+        assert_eq!(l.display(40), 30);
+        assert_eq!(l.source(30), (40, true));
+        assert_eq!(l.display(70), 45);
+        assert_eq!(l.source(45), (70, false));
+        assert_eq!(l.playing_at(45), 80);
+        assert_eq!(l.display(90), 60);
+        // Its very end, and past it.
+        assert_eq!(l.display(100), 70);
+        assert_eq!(l.source(70), (99, true));
+        assert_eq!(l.kept_pieces(10, 35), [Range(10, 20), Range(20, 50)]);
+        assert_eq!(l.kept_pieces(0, 70), e.ranges());
+        // Bringing it back leaves everything where it was.
+        assert!(e.bring_back(100, Range(60, 80)));
+        let back = Layout::new(&e, 100);
+        assert_eq!(back.duration(), 70);
+        for t in 0..100 {
+            assert_eq!(back.display(t), l.display(t), "{t}");
+        }
     }
 }
