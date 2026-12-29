@@ -1,6 +1,6 @@
 import { ComboBox, Switch, Slider, ProgressIndicator, ScrollView, ListView, LineEdit } from "std-widgets.slint";
 import { Theme, Glyph, Icons } from "theme.slint";
-import { IconButton, PillButton, SectionLabel, Card, CollapsibleSection, LevelMeter } from "widgets.slint";
+import { IconButton, PillButton, SectionLabel, Card, LevelMeter } from "widgets.slint";
 
 // The timeline shows the whole recording, clip by clip in the order they
 // play, each with what was deleted next to it, dimmed. Positions on it are
@@ -68,7 +68,7 @@ export struct Tick {
     label: string,
 }
 
-// A voiceover in the sidebar's list.
+// A voiceover in the Voice tab's list.
 export struct VoiceoverRow {
     label: string,
     // Where it first plays on the timeline (a fraction), to jump there; -1
@@ -327,14 +327,40 @@ export component Editor inherits Window {
     in property <int> speed-clip: -1;
     in-out property <float> clip-speed: 1.0;
     in property <string> clip-speed-label;
-    // Which sidebar sections are unfolded.
-    in-out property <bool> edit-open: true;
-    in-out property <bool> camera-open: true;
-    in-out property <bool> speed-open: true;
-    in-out property <bool> thumbnail-open: true;
-    in-out property <bool> markers-open: true;
-    in-out property <bool> blur-open: true;
-    in-out property <bool> tr-open: true;
+    // The side panel's tools, one shown at a time: the one chosen, and the
+    // one shown, as a recording can lack a camera or sound.
+    out property <[{label: string, icon: string}]> tools: [
+        { label: "Clips", icon: Icons.split },
+        { label: "Voice", icon: Icons.mic },
+        { label: "Transcript", icon: Icons.transcript },
+        { label: "Markers", icon: Icons.marker },
+        { label: "Blur", icon: Icons.blur },
+        { label: "Camera", icon: Icons.camera },
+        { label: "Cover", icon: Icons.image },
+    ];
+    in-out property <int> tool;
+    out property <int> shown-tool: root.has-tool(root.tool) ? root.tool : 0;
+    pure function has-tool(i: int) -> bool {
+        i >= 0 && i < root.tools.length && (i != 2 || root.has-audio) && (i != 5 || root.has-camera)
+    }
+    // Chosen by the user, to start with next time.
+    callback tool-chosen();
+    public function choose-tool(i: int) {
+        root.tool = i;
+        root.tool-chosen();
+        keys.focus();
+    }
+    // What was typed or selected in the one before isn't there to see.
+    changed shown-tool => {
+        root.finish-correcting(true);
+        root.let-go-of-lines();
+    }
+    // How wide it was dragged; narrower in a window without room for it.
+    in-out property <length> panel-width: 300px;
+    pure function fit-panel(w: length) -> length {
+        max(240px, min(w, root.width - 64px - 380px))
+    }
+    callback panel-changed();
     // The marker whose name field takes the keyboard when it shows up.
     in-out property <int> focus-marker: -1;
     // The marker add-marker() just added.
@@ -535,6 +561,24 @@ export component Editor inherits Window {
     in property <float> export-progress;
     in property <string> export-status;
     in property <bool> export-done;
+    // The export's choices, in a dialog.
+    in-out property <bool> export-panel;
+    function open-export-panel() {
+        if (root.exporting || root.adding) { return; }
+        root.finish-correcting(true);
+        root.export-panel = true;
+    }
+    changed export-panel => {
+        if (root.export-panel) {
+            root.pending-marker = -1;
+            export-keys.focus();
+        } else {
+            keys.focus();
+        }
+    }
+    // Said under the top bar until dismissed.
+    property <string> notice: root.add-error != "" ? root.add-error : root.exporting ? "" : root.export-status;
+    callback dismiss-notice();
     // Shown when an export finishes: what was made and what to do with it.
     in-out property <bool> export-card;
     in property <string> export-name;
@@ -582,7 +626,6 @@ export component Editor inherits Window {
     in property <bool> vo-recording;
     in property <string> vo-time;
     in property <[VoiceoverRow]> voiceovers;
-    in-out property <bool> voiceovers-open: true;
     // The lane under the clips: a bar where each voiceover plays, and how
     // many rows they take.
     in property <[VoiceBar]> voice-bars;
@@ -592,10 +635,9 @@ export component Editor inherits Window {
     in-out property <int> picked-voiceover: -1;
     // Goes up to scroll the picked voiceover's row into view.
     property <int> reveal-voiceover;
-    // Opening the section takes 160 ms, and it can't scroll past what has
-    // opened so far.
+    // The list has to be laid out first, if another tool was shown.
     reveal-timer := Timer {
-        interval: 200ms;
+        interval: 50ms;
         running: false;
         triggered => {
             self.running = false;
@@ -633,7 +675,15 @@ export component Editor inherits Window {
     // speech model, 2 downloading it, 3 transcribing.
     in-out property <int> tr-stage;
     in property <float> tr-progress;
+    // The model's size, and how much of it is here.
     in property <string> tr-model-size;
+    in property <string> tr-downloaded;
+    // The download's dialog, put away while it goes on.
+    in-out property <bool> tr-download-hidden;
+    property <bool> model-dialog: root.tr-stage == 1 || (root.tr-stage == 2 && !root.tr-download-hidden);
+    changed model-dialog => {
+        if (root.model-dialog) { root.pending-marker = -1; keys.focus(); }
+    }
     // What went wrong, or came of it.
     in property <string> tr-note;
     // Something of the recording has been transcribed; and what hasn't.
@@ -734,11 +784,16 @@ export component Editor inherits Window {
     callback speed-changed();
     // The selected clip's own speed.
     callback clip-speed-changed(float);
-    callback sections-changed();
     callback title-edited(string);
+    out property <bool> renaming;
+    property <string> old-name;
     // Puts the cursor in the name field with the name selected, so typing
     // replaces it (a fresh recording's editor starts there).
     public function focus-name() {
+        root.old-name = root.project-title;
+        root.renaming = true;
+        // It can have been renamed elsewhere since.
+        name-edit.text = root.project-title;
         name-edit.focus();
         name-edit.select-all();
     }
@@ -747,6 +802,10 @@ export component Editor inherits Window {
     callback save-thumbnail();
     callback export();
     callback cancel-export();
+    function start-export() {
+        root.export-panel = false;
+        root.export();
+    }
     callback reveal-export();
     callback reveal-project();
     callback open-export();
@@ -757,11 +816,16 @@ export component Editor inherits Window {
     // The message has the keyboard: out of a name being typed, or about to be.
     changed export-card => {
         if (root.export-card) {
+            root.export-panel = false;
             root.pending-marker = -1;
             keys.focus();
         }
     }
     keys := FocusScope {
+        // Renaming ends once the keyboard is the editor's again. The field
+        // losing it isn't enough: it does to another app too, and gets it
+        // back, but not if it's hidden by then.
+        changed has-focus => { if (self.has-focus) { root.renaming = false; } }
         key-released(event) => {
             if (root.pending-marker >= 0) {
                 root.focus-marker = root.pending-marker;
@@ -774,6 +838,18 @@ export component Editor inherits Window {
             // no other key does anything, Tab (out of here) included.
             if (root.export-card) {
                 if (event.text == Key.Escape) { root.export-card = false; }
+                return accept;
+            }
+            // So do these. The export's has the keyboard itself, but for a
+            // moment.
+            if (root.model-dialog) {
+                if (event.text == Key.Escape) {
+                    if (root.tr-stage == 1) { root.download-model(false); } else { root.tr-download-hidden = true; }
+                }
+                return accept;
+            }
+            if (root.export-panel) {
+                if (event.text == Key.Escape) { root.export-panel = false; }
                 return accept;
             }
             // Recording a voiceover: Esc throws it away, Space stops it.
@@ -891,18 +967,145 @@ export component Editor inherits Window {
                     width: 22px;
                     Rectangle { width: 12px; height: 12px; border-radius: 6px; background: Theme.record; }
                 }
-                Text {
-                    text: root.project-title;
-                    color: Theme.text;
-                    font-size: Theme.font-large;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    overflow: elide;
+                // The name: click it to change it. Exports are named after it.
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 120px;
+                    Rectangle {
+                        visible: !root.renaming;
+                        x: 0;
+                        width: min(parent.width, name-text.preferred-width + 16px);
+                        height: 32px;
+                        border-radius: Theme.radius-small;
+                        background: name-touch.has-hover ? Theme.surface-2 : transparent;
+                        name-text := Text {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            text: root.project-title;
+                            color: Theme.text;
+                            font-size: Theme.font-large;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        name-touch := TouchArea {
+                            mouse-cursor: text;
+                            accessible-role: button;
+                            accessible-label: "Rename " + root.project-title;
+                            accessible-action-default => { root.focus-name(); }
+                            clicked => { root.focus-name(); }
+                        }
+                    }
+                    name-edit := LineEdit {
+                        visible: root.renaming;
+                        x: 0;
+                        width: min(parent.width, 420px);
+                        height: 32px;
+                        text: root.project-title;
+                        placeholder-text: "Name this recording";
+                        edited(text) => { root.title-edited(text); }
+                        // Enter hands the keyboard back to the editor.
+                        accepted => { keys.focus(); }
+                        key-pressed(event) => {
+                            if (event.text == Key.Escape) {
+                                root.title-edited(root.old-name);
+                                keys.focus();
+                                return accept;
+                            }
+                            if (event.text == Key.Tab || event.text == Key.Backtab) { keys.focus(); return accept; }
+                            reject
+                        }
+                        // Leaving it blank keeps the last name.
+                        changed has-focus => {
+                            if (!self.has-focus) { self.text = root.project-title; }
+                        }
+                    }
                 }
                 IconButton {
+                    y: (parent.height - self.height) / 2;
                     icon: Icons.folder;
                     tooltip: "Show recording folder";
                     clicked => { root.reveal-project(); }
+                }
+                IconButton {
+                    y: (parent.height - self.height) / 2;
+                    icon: Icons.undo;
+                    tooltip: "Undo (⌘Z)";
+                    enabled: root.can-undo;
+                    clicked => { root.undo(); keys.focus(); }
+                }
+                IconButton {
+                    y: (parent.height - self.height) / 2;
+                    icon: Icons.redo;
+                    tooltip: "Redo (⇧⌘Z)";
+                    enabled: root.can-redo;
+                    clicked => { root.redo(); keys.focus(); }
+                }
+                // Exporting, or adding videos: how far it is.
+                if root.exporting || root.adding: HorizontalLayout {
+                    horizontal-stretch: 0;
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 5px;
+                        width: 190px;
+                        Text {
+                            text: root.exporting ? root.export-status : root.adding-label;
+                            color: Theme.muted;
+                            font-size: Theme.font-small;
+                            overflow: elide;
+                        }
+                        if root.exporting: ProgressIndicator { progress: root.export-progress; }
+                    }
+                    if root.exporting: VerticalLayout {
+                        horizontal-stretch: 0;
+                        alignment: center;
+                        PillButton { text: "Cancel"; clicked => { root.cancel-export(); keys.focus(); } }
+                    }
+                }
+                if !root.exporting: VerticalLayout {
+                    horizontal-stretch: 0;
+                    alignment: center;
+                    PillButton {
+                        primary: true;
+                        horizontal-stretch: 0;
+                        text: "Export…";
+                        icon: Icons.export;
+                        enabled: !root.adding;
+                        clicked => { root.open-export-panel(); }
+                    }
+                }
+            }
+        }
+
+        // What came of the last export, or why something couldn't be added.
+        if root.notice != "": strip := Rectangle {
+            property <bool> bad: root.add-error != "" || !root.export-done;
+            background: Theme.surface-2;
+            HorizontalLayout {
+                padding: 6px;
+                padding-left: 16px;
+                spacing: 10px;
+                Text {
+                    text: root.notice;
+                    horizontal-stretch: 1;
+                    color: strip.bad ? Theme.warning : Theme.success;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+                if !strip.bad: PillButton {
+                    horizontal-stretch: 0;
+                    text: "Show";
+                    font-size: Theme.font-small;
+                    clicked => { root.reveal-export(); keys.focus(); }
+                }
+                IconButton {
+                    y: (parent.height - self.height) / 2;
+                    icon: Icons.close;
+                    icon-size: 14px;
+                    tooltip: "Dismiss";
+                    clicked => { root.dismiss-notice(); keys.focus(); }
                 }
             }
         }
@@ -912,6 +1115,7 @@ export component Editor inherits Window {
             // Preview
             preview-area := Rectangle {
                 horizontal-stretch: 1;
+                min-width: 380px;
                 background: #0d0e10;
                 property <length> avail-w: self.width - 48px;
                 property <length> avail-h: self.height - 48px;
@@ -1021,47 +1225,66 @@ export component Editor inherits Window {
                 }
             }
 
-            // Sidebar: sections scroll; Export stays at the bottom.
+            // The panel's edge: drag it to make the panel wider or narrower.
             Rectangle {
-                width: 268px;
+                width: 1px;
+                background: edge.has-hover || edge.pressed ? Theme.accent : Theme.border;
+                z: 1;
+                edge := TouchArea {
+                    x: -4px;
+                    width: 9px;
+                    mouse-cursor: ew-resize;
+                    property <length> was;
+                    property <length> pressed-at;
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.down) {
+                            self.was = panel.width;
+                            self.pressed-at = self.absolute-position.x + self.mouse-x;
+                        }
+                        if (event.kind == PointerEventKind.up && root.panel-width != self.was) { root.panel-changed(); }
+                    }
+                    moved => {
+                        root.panel-width = root.fit-panel(self.was + self.pressed-at - self.absolute-position.x - self.mouse-x);
+                    }
+                }
+            }
+            // The tool in use, one at a time.
+            panel := Rectangle {
+                horizontal-stretch: 0;
+                min-width: 240px;
+                preferred-width: max(240px, root.panel-width);
+                max-width: max(240px, root.panel-width);
                 background: Theme.surface;
+                clip: true;
                 VerticalLayout {
-                    sidebar-scroll := ScrollView {
+                    Text {
+                        height: 40px;
+                        x: 14px;
+                        text: root.tools[root.shown-tool].label;
+                        color: Theme.text;
+                        font-size: Theme.font-large;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    if root.shown-tool != 2: sidebar-scroll := ScrollView {
                         vertical-stretch: 1;
                         content-width: self.visible-width;
                         content-height: sections.preferred-height;
+                        property <int> shown: root.shown-tool;
+                        changed shown => { self.content-y = 0; }
                         sections := VerticalLayout {
                             width: sidebar-scroll.visible-width;
                             height: self.preferred-height;
                             padding: 14px;
-                            spacing: 14px;
-
-                            VerticalLayout {
+                            padding-top: 0;
+                            if root.shown-tool == 0: VerticalLayout {
                                 spacing: 8px;
-                                SectionLabel { text: "NAME"; }
-                                name-edit := LineEdit {
-                                    text: root.project-title;
-                                    placeholder-text: "Name this recording";
-                                    edited(text) => { root.title-edited(text); }
-                                    // Enter hands the keyboard back to the editor.
-                                    accepted => { keys.focus(); }
-                                    // Leaving it blank keeps the last name.
-                                    changed has-focus => {
-                                        if (!self.has-focus) { self.text = root.project-title; }
-                                    }
-                                }
                                 Text {
-                                    text: "Exports are named after it.";
+                                    text: root.kept-label;
                                     color: Theme.faint;
                                     font-size: Theme.font-small;
                                     wrap: word-wrap;
                                 }
-                            }
-
-                            CollapsibleSection {
-                                title: "EDIT";
-                                open <=> root.edit-open;
-                                toggled => { root.sections-changed(); }
                                 VerticalLayout {
                                     spacing: 2px;
                                     SideButton {
@@ -1091,6 +1314,13 @@ export component Editor inherits Window {
                                         enabled: !root.finding-pauses && !root.adding;
                                         clicked => { root.remove-pauses(); keys.focus(); }
                                     }
+                                    SideButton {
+                                        text: "Restore the whole recording"; icon: Icons.restore;
+                                        enabled: root.edited;
+                                        clicked => { root.restore(); keys.focus(); }
+                                    }
+                                    Rectangle { height: 12px; }
+                                    SectionLabel { text: "ADD"; }
                                     SideButton {
                                         text: "Record more"; icon: Icons.record; shortcut: "R";
                                         enabled: !root.exporting && !root.finding-pauses && !root.adding;
@@ -1161,44 +1391,68 @@ export component Editor inherits Window {
                                             }
                                         }
                                     }
-                                    SideButton {
-                                        text: "Record voiceover…"; icon: Icons.mic;
-                                        enabled: !root.exporting && !root.finding-pauses && !root.adding;
-                                        clicked => { root.open-voiceover(); keys.focus(); }
-                                    }
-                                    if root.add-error != "": Text {
-                                        text: root.add-error;
-                                        color: Theme.record;
-                                        font-size: Theme.font-small;
-                                        wrap: word-wrap;
-                                    }
-                                    SideButton {
-                                        text: "Undo"; icon: Icons.undo; shortcut: "⌘Z";
-                                        enabled: root.can-undo;
-                                        clicked => { root.undo(); keys.focus(); }
-                                    }
-                                    SideButton {
-                                        text: "Redo"; icon: Icons.redo; shortcut: "⇧⌘Z";
-                                        enabled: root.can-redo;
-                                        clicked => { root.redo(); keys.focus(); }
-                                    }
-                                    SideButton {
-                                        text: "Restore the whole recording"; icon: Icons.restore;
-                                        enabled: root.edited;
-                                        clicked => { root.restore(); keys.focus(); }
-                                    }
+                                }
+
+                                Rectangle { height: 4px; }
+                                SectionLabel { text: "SPEED"; }
+                                // The selected clip's own, on top of which
+                                // the whole video's goes.
+                                Text {
+                                    text: root.speed-clip >= 0 ? "Selected clip" : "Click a clip on the timeline to give it a speed of its own.";
+                                    wrap: word-wrap;
+                                    color: Theme.muted;
+                                    font-size: Theme.font-small;
+                                }
+                                if root.speed-clip >= 0: SpeedRow {
+                                    speed <=> root.clip-speed;
+                                    released => { root.clip-speed-changed(root.clip-speed); keys.focus(); }
+                                }
+                                if root.speed-clip >= 0 && root.clip-speed-label != "": Text {
+                                    text: root.clip-speed-label;
+                                    color: Theme.faint;
+                                    font-size: Theme.font-small;
                                 }
                                 Text {
-                                    text: root.kept-label;
+                                    text: "Whole video";
+                                    color: Theme.muted;
+                                    font-size: Theme.font-small;
+                                }
+                                SpeedRow {
+                                    speed <=> root.speed;
+                                    released => { root.speed-changed(); keys.focus(); }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text {
+                                        text: root.speed-label;
+                                        color: Theme.faint;
+                                        font-size: Theme.font-small;
+                                        wrap: word-wrap;
+                                        vertical-alignment: center;
+                                    }
+                                    if root.speed != 1: PillButton {
+                                        horizontal-stretch: 0;
+                                        text: "Reset";
+                                        font-size: Theme.font-small;
+                                        clicked => { root.speed = 1; root.speed-changed(); keys.focus(); }
+                                    }
+                                }
+                            }
+                            if root.shown-tool == 1: VerticalLayout {
+                                spacing: 8px;
+                                SideButton {
+                                    text: "Record voiceover…"; icon: Icons.mic;
+                                    enabled: !root.exporting && !root.finding-pauses && !root.adding;
+                                    clicked => { root.open-voiceover(); keys.focus(); }
+                                }
+                                if root.voiceovers.length == 0: Text {
+                                    text: "Records your voice, your camera or both over the selection, or from the playhead to the end.";
                                     color: Theme.faint;
                                     font-size: Theme.font-small;
                                     wrap: word-wrap;
                                 }
-                            }
-
-                            if root.voiceovers.length > 0: CollapsibleSection {
-                                title: "VOICEOVERS";
-                                open <=> root.voiceovers-open;
+                                if root.voiceovers.length > 0: VerticalLayout {
+                                    spacing: 8px;
                                 for v[i] in root.voiceovers: VerticalLayout {
                                     spacing: 2px;
                                     HorizontalLayout {
@@ -1279,34 +1533,220 @@ export component Editor inherits Window {
                                     font-size: Theme.font-small;
                                     wrap: word-wrap;
                                 }
-                            }
-                            // What's said, to read, go to, correct and cut by.
-                            if root.has-audio: CollapsibleSection {
-                                title: "TRANSCRIPT";
-                                open <=> root.tr-open;
-                                toggled => { root.sections-changed(); }
-                                if !root.tr-made && root.tr-stage == 0: SideButton {
-                                    text: "Transcribe"; icon: Icons.transcript;
-                                    clicked => { root.transcribe(); keys.focus(); }
                                 }
-                                if root.tr-stage == 1: VerticalLayout {
+                            }
+                            if root.shown-tool == 3: VerticalLayout {
+                                spacing: 8px;
+                                SideButton {
+                                    text: "Add marker"; icon: Icons.marker; shortcut: "M";
+                                    clicked => {
+                                        root.add-marker();
+                                        root.focus-marker = root.new-marker;
+                                    }
+                                }
+                                for m[i] in root.markers: HorizontalLayout {
+                                    spacing: 6px;
+                                    Rectangle {
+                                        width: max(48px, time.preferred-width + 8px);
+                                        border-radius: Theme.radius-small;
+                                        background: time-touch.has-hover ? Theme.surface-2 : transparent;
+                                        time := Text {
+                                            text: m.time;
+                                            color: Theme.muted;
+                                            font-size: Theme.font-small;
+                                        }
+                                        time-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.picked-voiceover = -1;
+                                                if (m.pos >= 0) { root.seek(m.pos); }
+                                                keys.focus();
+                                            }
+                                        }
+                                    }
+                                    LineEdit {
+                                        text: m.text;
+                                        placeholder-text: "Name it";
+                                        edited(text) => { root.rename-marker(i, text); }
+                                        accepted => { keys.focus(); }
+                                        changed has-focus => { if (self.has-focus) { root.renaming = false; } }
+                                        property <bool> wanted: root.focus-marker == i;
+                                        init => { self.take-focus(); }
+                                        changed wanted => { self.take-focus(); }
+                                        function take-focus() {
+                                            if (self.wanted) {
+                                                root.focus-marker = -1;
+                                                root.renaming = false;
+                                                self.focus();
+                                            }
+                                        }
+                                    }
+                                    IconButton {
+                                        size: 30px;
+                                        icon: Icons.trash;
+                                        tint: Theme.muted;
+                                        tooltip: "Delete marker";
+                                        clicked => { root.delete-marker(i); keys.focus(); }
+                                    }
+                                }
+                                Text {
+                                    text: "Marks a step: MP4 and WebM exports get a chapter at each one, named after it.";
+                                    color: Theme.faint;
+                                    font-size: Theme.font-small;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            if root.shown-tool == 4: VerticalLayout {
+                                spacing: 8px;
+                                SideButton {
+                                    text: "Blur an area"; icon: Icons.blur; shortcut: "B";
+                                    clicked => { root.add-blur(); keys.focus(); }
+                                }
+                                for b[i] in root.blurs: HorizontalLayout {
+                                    spacing: 6px;
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 30px;
+                                        border-radius: Theme.radius-small;
+                                        background: root.picked-blur == i ? Theme.surface-3
+                                            : blur-touch.has-hover ? Theme.surface-2 : transparent;
+                                        border-width: root.picked-blur == i ? 1px : 0;
+                                        border-color: Theme.warning;
+                                        Text {
+                                            x: 8px;
+                                            text: b.time;
+                                            color: Theme.text;
+                                            font-size: Theme.font-small;
+                                            vertical-alignment: center;
+                                        }
+                                        blur-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.pick-blur(i); keys.focus(); }
+                                        }
+                                    }
+                                    IconButton {
+                                        size: 30px;
+                                        icon: Icons.trash;
+                                        tint: Theme.muted;
+                                        tooltip: "Delete blur";
+                                        clicked => { root.delete-blur(i); keys.focus(); }
+                                    }
+                                }
+                                // When the picked blur shows: limit it to the selection,
+                                // or how to make one.
+                                if root.picked-blur >= 0 && root.has-selection: SideButton {
+                                    text: "Blur only during the selection"; icon: Icons.trim;
+                                    clicked => { root.blur-to-selection(root.picked-blur); keys.focus(); }
+                                }
+                                Text {
+                                    text: root.blurs.length == 0
+                                        ? "Hides part of the screen, like a password. To blur only part of the video, first drag on the timeline to select that part; otherwise it covers the whole video."
+                                        : root.picked-blur < 0
+                                        ? "Click a blur to move or resize it on the video."
+                                        : "Drag the box on the video to place it, and its corners to resize it. To change when it shows, drag its edges on the timeline, or click one and press ← → to move it a frame at a time.";
+                                    color: Theme.faint;
+                                    font-size: Theme.font-small;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            if root.shown-tool == 5: VerticalLayout {
+                                spacing: 8px;
+                                Switch {
+                                    text: "Show camera";
+                                    checked <=> root.bubble-visible;
+                                    toggled => { root.bubble-changed(); }
+                                }
+                                Switch {
+                                    text: "Mirror camera";
+                                    checked <=> root.bubble-mirror;
+                                    toggled => { root.bubble-changed(); }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    PillButton {
+                                        text: "Circle";
+                                        primary: root.bubble-shape == 0;
+                                        clicked => { root.bubble-shape = 0; root.bubble-changed(); }
+                                    }
+                                    PillButton {
+                                        text: "Rounded";
+                                        primary: root.bubble-shape == 1;
+                                        clicked => { root.bubble-shape = 1; root.bubble-changed(); }
+                                    }
+                                }
+                                HorizontalLayout {
                                     spacing: 8px;
+                                    Text { text: "Size"; color: Theme.muted; vertical-alignment: center; }
+                                    Slider {
+                                        minimum: 0.08;
+                                        maximum: 0.45;
+                                        value <=> root.bubble-size;
+                                        released => { root.bubble-changed(); keys.focus(); }
+                                    }
+                                }
+                            }
+                            if root.shown-tool == 6: VerticalLayout {
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 6px;
                                     Text {
-                                        text: "Visor needs a speech model for this, a " + root.tr-model-size + " download, once. Your recordings are never sent anywhere: it listens on this computer.";
+                                        text: root.thumbnail-label;
                                         color: Theme.muted;
+                                        vertical-alignment: center;
+                                    }
+                                    if root.thumbnail-pos >= 0: PillButton {
+                                        horizontal-stretch: 0;
+                                        text: "Reset";
                                         font-size: Theme.font-small;
+                                        clicked => { root.reset-thumbnail(); keys.focus(); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    PillButton {
+                                        text: "Use frame";
+                                        icon: Icons.image;
+                                        clicked => { root.set-thumbnail(); keys.focus(); }
+                                    }
+                                    PillButton {
+                                        text: root.saving-thumbnail ? "Saving…" : "Save image";
+                                        icon: Icons.export;
+                                        enabled: !root.saving-thumbnail;
+                                        clicked => { root.save-thumbnail(); keys.focus(); }
+                                    }
+                                }
+                                if root.thumbnail-error != "": Text {
+                                    text: root.thumbnail-error;
+                                    color: Theme.record;
+                                    font-size: Theme.font-small;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: "MP4 exports carry it as their cover, shown by " + root.file-manager + " and players. Save image writes it as a JPEG.";
+                                    color: Theme.faint;
+                                    font-size: Theme.font-small;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                    // What's said, to read, go to, correct and cut by.
+                    if root.shown-tool == 2: VerticalLayout {
+                        vertical-stretch: 1;
+                        padding: 14px;
+                        padding-top: 0;
+                        spacing: 8px;
+                                if !root.tr-made && root.tr-stage < 2: VerticalLayout {
+                                    spacing: 12px;
+                                    Text {
+                                        text: "Turns what's said into text, on this computer. Then you can read your video, correct it, cut it by its lines, and export subtitles.";
+                                        color: Theme.muted;
                                         wrap: word-wrap;
                                     }
-                                    HorizontalLayout {
-                                        spacing: 6px;
-                                        PillButton {
-                                            text: "Download";
-                                            clicked => { root.download-model(true); keys.focus(); }
-                                        }
-                                        PillButton {
-                                            text: "Not now";
-                                            clicked => { root.download-model(false); keys.focus(); }
-                                        }
+                                    PillButton {
+                                        primary: true;
+                                        text: "Transcribe"; icon: Icons.transcript;
+                                        clicked => { root.transcribe(); keys.focus(); }
                                     }
                                 }
                                 if root.tr-stage >= 2: VerticalLayout {
@@ -1322,7 +1762,7 @@ export component Editor inherits Window {
                                         PillButton { text: "Cancel"; clicked => { root.cancel-transcribing(); keys.focus(); } }
                                     }
                                 }
-                                if root.tr-note != "" && root.tr-stage != 3: Text {
+                                if root.tr-note != "" && root.tr-stage != 1 && root.tr-stage != 3: Text {
                                     text: root.tr-note;
                                     color: Theme.warning;
                                     font-size: Theme.font-small;
@@ -1341,9 +1781,9 @@ export component Editor inherits Window {
                                         clicked => { root.transcribe(); keys.focus(); }
                                     }
                                 }
+                                // All the room there is.
                                 if root.tr-lines.length > 0: Rectangle {
-                                    // About as tall as its lines, up to a limit.
-                                    height: min(320px, root.tr-lines.length * 40px + 8px);
+                                    vertical-stretch: 1;
                                     border-radius: Theme.radius-small;
                                     background: Theme.bg;
                                     lines := ListView {
@@ -1391,7 +1831,7 @@ export component Editor inherits Window {
                                                 // Scrolled out of view and back, it goes on where it was.
                                                 text: root.tr-draft;
                                                 font-size: 12px;
-                                                init => { self.focus(); }
+                                                init => { root.renaming = false; self.focus(); }
                                                 edited(text) => { root.tr-draft = text; }
                                                 accepted => {
                                                     root.finish-correcting(true);
@@ -1407,6 +1847,7 @@ export component Editor inherits Window {
                                                 }
                                                 // Clicking elsewhere keeps what was typed.
                                                 changed has-focus => {
+                                                    if (self.has-focus) { root.renaming = false; }
                                                     if (!self.has-focus && root.tr-editing == i) {
                                                         root.finish-correcting(true);
                                                     }
@@ -1423,6 +1864,7 @@ export component Editor inherits Window {
                                         }
                                     }
                                 }
+                                if root.tr-lines.length == 0: Rectangle { vertical-stretch: 1; }
                                 if root.tr-chosen > 0: SideButton {
                                     text: root.tr-chosen == 1 ? "Delete from the video" : "Delete " + root.tr-chosen + " lines from the video";
                                     icon: Icons.trash;
@@ -1482,330 +1924,63 @@ export component Editor inherits Window {
                                     current-index: root.tr-language;
                                     enabled: root.tr-stage < 2;
                                     selected => { root.tr-language-chosen(self.current-index); }
+                                    changed has-focus => { if (self.has-focus) { root.renaming = false; } }
                                     // Picking one replaces the binding above.
                                     property <int> language: root.tr-language;
                                     changed language => { self.current-index = self.language; }
                                 }
-                                Text {
+                                if root.tr-made: Text {
                                     text: root.tr-remaking ? "You can correct lines once it's all transcribed again."
                                         : root.tr-other-language ? "Start again to transcribe in this language."
-                                        : root.tr-lines.length > 0 ? "Click a line to go there, double-click to correct it, ⌫ to cut it from the video." + (root.tr-heard != "" ? " Heard in " + root.tr-heard + "." : "")
-                                        : "Turns what's said into text, on this computer.";
+                                        : root.tr-lines.length > 0 ? "Click a line to go there, double-click to correct it, ⌫ to cut it from the video." + (root.tr-heard != "" ? " Heard in " + root.tr-heard + "." : "") : "";
                                     color: root.tr-other-language ? Theme.warning : Theme.faint;
                                     font-size: Theme.font-small;
                                     wrap: word-wrap;
                                 }
-                            }
-                            CollapsibleSection {
-                                title: "MARKERS";
-                                open <=> root.markers-open;
-                                toggled => { root.sections-changed(); }
-                                SideButton {
-                                    text: "Add marker"; icon: Icons.marker; shortcut: "M";
-                                    clicked => {
-                                        root.add-marker();
-                                        root.focus-marker = root.new-marker;
-                                    }
-                                }
-                                for m[i] in root.markers: HorizontalLayout {
-                                    spacing: 6px;
-                                    Rectangle {
-                                        width: max(48px, time.preferred-width + 8px);
-                                        border-radius: Theme.radius-small;
-                                        background: time-touch.has-hover ? Theme.surface-2 : transparent;
-                                        time := Text {
-                                            text: m.time;
-                                            color: Theme.muted;
-                                            font-size: Theme.font-small;
-                                        }
-                                        time-touch := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => {
-                                                root.picked-voiceover = -1;
-                                                if (m.pos >= 0) { root.seek(m.pos); }
-                                                keys.focus();
-                                            }
-                                        }
-                                    }
-                                    LineEdit {
-                                        text: m.text;
-                                        placeholder-text: "Name it";
-                                        edited(text) => { root.rename-marker(i, text); }
-                                        accepted => { keys.focus(); }
-                                        property <bool> wanted: root.focus-marker == i;
-                                        init => { self.take-focus(); }
-                                        changed wanted => { self.take-focus(); }
-                                        function take-focus() {
-                                            if (self.wanted) {
-                                                root.focus-marker = -1;
-                                                self.focus();
-                                            }
-                                        }
-                                    }
-                                    IconButton {
-                                        size: 30px;
-                                        icon: Icons.trash;
-                                        tint: Theme.muted;
-                                        tooltip: "Delete marker";
-                                        clicked => { root.delete-marker(i); keys.focus(); }
-                                    }
-                                }
-                                Text {
-                                    text: "Marks a step: MP4 and WebM exports get a chapter at each one, named after it.";
-                                    color: Theme.faint;
-                                    font-size: Theme.font-small;
-                                    wrap: word-wrap;
-                                }
-                            }
-
-                            CollapsibleSection {
-                                title: "BLUR";
-                                open <=> root.blur-open;
-                                toggled => { root.sections-changed(); }
-                                SideButton {
-                                    text: "Blur an area"; icon: Icons.blur; shortcut: "B";
-                                    clicked => { root.add-blur(); keys.focus(); }
-                                }
-                                for b[i] in root.blurs: HorizontalLayout {
-                                    spacing: 6px;
-                                    Rectangle {
-                                        horizontal-stretch: 1;
-                                        height: 30px;
-                                        border-radius: Theme.radius-small;
-                                        background: root.picked-blur == i ? Theme.surface-3
-                                            : blur-touch.has-hover ? Theme.surface-2 : transparent;
-                                        border-width: root.picked-blur == i ? 1px : 0;
-                                        border-color: Theme.warning;
-                                        Text {
-                                            x: 8px;
-                                            text: b.time;
-                                            color: Theme.text;
-                                            font-size: Theme.font-small;
-                                            vertical-alignment: center;
-                                        }
-                                        blur-touch := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.pick-blur(i); keys.focus(); }
-                                        }
-                                    }
-                                    IconButton {
-                                        size: 30px;
-                                        icon: Icons.trash;
-                                        tint: Theme.muted;
-                                        tooltip: "Delete blur";
-                                        clicked => { root.delete-blur(i); keys.focus(); }
-                                    }
-                                }
-                                // When the picked blur shows: limit it to the selection,
-                                // or how to make one.
-                                if root.picked-blur >= 0 && root.has-selection: SideButton {
-                                    text: "Blur only during the selection"; icon: Icons.trim;
-                                    clicked => { root.blur-to-selection(root.picked-blur); keys.focus(); }
-                                }
-                                Text {
-                                    text: root.blurs.length == 0
-                                        ? "Hides part of the screen, like a password. To blur only part of the video, first drag on the timeline to select that part; otherwise it covers the whole video."
-                                        : root.picked-blur < 0
-                                        ? "Click a blur to move or resize it on the video."
-                                        : "Drag the box on the video to place it, and its corners to resize it. To change when it shows, drag its edges on the timeline, or click one and press ← → to move it a frame at a time.";
-                                    color: Theme.faint;
-                                    font-size: Theme.font-small;
-                                    wrap: word-wrap;
-                                }
-                            }
-
-                            if root.has-camera: CollapsibleSection {
-                                title: "CAMERA BUBBLE";
-                                open <=> root.camera-open;
-                                toggled => { root.sections-changed(); }
-                                Switch {
-                                    text: "Show camera";
-                                    checked <=> root.bubble-visible;
-                                    toggled => { root.bubble-changed(); }
-                                }
-                                Switch {
-                                    text: "Mirror camera";
-                                    checked <=> root.bubble-mirror;
-                                    toggled => { root.bubble-changed(); }
-                                }
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    PillButton {
-                                        text: "Circle";
-                                        primary: root.bubble-shape == 0;
-                                        clicked => { root.bubble-shape = 0; root.bubble-changed(); }
-                                    }
-                                    PillButton {
-                                        text: "Rounded";
-                                        primary: root.bubble-shape == 1;
-                                        clicked => { root.bubble-shape = 1; root.bubble-changed(); }
-                                    }
-                                }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    Text { text: "Size"; color: Theme.muted; vertical-alignment: center; }
-                                    Slider {
-                                        minimum: 0.08;
-                                        maximum: 0.45;
-                                        value <=> root.bubble-size;
-                                        released => { root.bubble-changed(); }
-                                    }
-                                }
-                            }
-
-                            CollapsibleSection {
-                                title: "SPEED";
-                                open <=> root.speed-open;
-                                toggled => { root.sections-changed(); }
-                                // The selected clip's own, on top of which
-                                // the whole video's goes.
-                                Text {
-                                    text: root.speed-clip >= 0 ? "Selected clip" : "Click a clip on the timeline to give it a speed of its own.";
-                                    wrap: word-wrap;
-                                    color: Theme.muted;
-                                    font-size: Theme.font-small;
-                                }
-                                if root.speed-clip >= 0: SpeedRow {
-                                    speed <=> root.clip-speed;
-                                    released => { root.clip-speed-changed(root.clip-speed); keys.focus(); }
-                                }
-                                if root.speed-clip >= 0 && root.clip-speed-label != "": Text {
-                                    text: root.clip-speed-label;
-                                    color: Theme.faint;
-                                    font-size: Theme.font-small;
-                                }
-                                Text {
-                                    text: "Whole video";
-                                    color: Theme.muted;
-                                    font-size: Theme.font-small;
-                                }
-                                SpeedRow {
-                                    speed <=> root.speed;
-                                    released => { root.speed-changed(); keys.focus(); }
-                                }
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    Text {
-                                        text: root.speed-label;
-                                        color: Theme.faint;
-                                        font-size: Theme.font-small;
-                                        wrap: word-wrap;
-                                        vertical-alignment: center;
-                                    }
-                                    if root.speed != 1: PillButton {
-                                        horizontal-stretch: 0;
-                                        text: "Reset";
-                                        font-size: Theme.font-small;
-                                        clicked => { root.speed = 1; root.speed-changed(); keys.focus(); }
-                                    }
-                                }
-                            }
-
-                            CollapsibleSection {
-                                title: "THUMBNAIL";
-                                open <=> root.thumbnail-open;
-                                toggled => { root.sections-changed(); }
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    Text {
-                                        text: root.thumbnail-label;
-                                        color: Theme.muted;
-                                        vertical-alignment: center;
-                                    }
-                                    if root.thumbnail-pos >= 0: PillButton {
-                                        horizontal-stretch: 0;
-                                        text: "Reset";
-                                        font-size: Theme.font-small;
-                                        clicked => { root.reset-thumbnail(); keys.focus(); }
-                                    }
-                                }
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    PillButton {
-                                        text: "Use frame";
-                                        icon: Icons.image;
-                                        clicked => { root.set-thumbnail(); keys.focus(); }
-                                    }
-                                    PillButton {
-                                        text: root.saving-thumbnail ? "Saving…" : "Save image";
-                                        icon: Icons.export;
-                                        enabled: !root.saving-thumbnail;
-                                        clicked => { root.save-thumbnail(); keys.focus(); }
-                                    }
-                                }
-                                if root.thumbnail-error != "": Text {
-                                    text: root.thumbnail-error;
-                                    color: Theme.record;
-                                    font-size: Theme.font-small;
-                                    wrap: word-wrap;
-                                }
-                                Text {
-                                    text: "MP4 exports carry it as their cover, shown by " + root.file-manager + " and players. Save image writes it as a JPEG.";
-                                    color: Theme.faint;
-                                    font-size: Theme.font-small;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
                     }
-
-                    Rectangle { height: 1px; background: Theme.border; }
-                    VerticalLayout {
-                        padding: 14px;
-                        spacing: 10px;
-                        SectionLabel { text: "EXPORT"; }
-                        ComboBox {
-                            model: ["MP4 (H.264)", "WebM (VP9)", "WebM (AV1)", "GIF"];
-                            current-index <=> root.export-format;
-                            enabled: !root.exporting;
-                        }
-                        ComboBox {
-                            model: ["Original size", "1080p", "720p"];
-                            current-index <=> root.export-resolution;
-                            enabled: !root.exporting && root.export-format != 3;
-                        }
-                        if root.has-audio && root.export-format != 3: Switch {
-                            text: "Reduce background noise";
-                            checked <=> root.export-denoise;
-                            enabled: !root.exporting;
-                        }
-                        if root.has-audio && root.export-format != 3: Switch {
-                            text: "Even out volume";
-                            checked <=> root.export-normalize;
-                            enabled: !root.exporting;
-                        }
-                        if root.has-audio && root.tr-lines.length > 0 && root.export-format != 3: Switch {
-                            text: "Subtitle file (.srt)";
-                            checked <=> root.export-subtitles;
-                            enabled: !root.exporting;
-                        }
-                        if root.exporting: VerticalLayout {
-                            spacing: 6px;
-                            ProgressIndicator { progress: root.export-progress; }
-                            HorizontalLayout {
-                                Text { text: root.export-status; color: Theme.muted; font-size: Theme.font-small; vertical-alignment: center; }
-                                PillButton { text: "Cancel"; clicked => { root.cancel-export(); } }
+                }
+            }
+            // The tools to choose from.
+            Rectangle {
+                width: 64px;
+                background: Theme.surface;
+                Rectangle { x: 0; width: 1px; background: Theme.border; }
+                // Placed by hand, so that its height doesn't limit the window's.
+                Flickable {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    content-height: rail.preferred-height;
+                    rail := VerticalLayout {
+                        padding: 4px;
+                        spacing: 2px;
+                        for t[i] in root.tools: Rectangle {
+                            visible: root.has-tool(i);
+                            height: self.visible ? 48px : 0px;
+                            border-radius: Theme.radius-small;
+                            background: root.shown-tool == i ? Theme.surface-3
+                                : tool-touch.has-hover ? Theme.surface-2 : transparent;
+                            accessible-role: tab;
+                            accessible-label: t.label;
+                            accessible-item-selected: root.shown-tool == i;
+                            accessible-action-default => { root.choose-tool(i); }
+                            Glyph {
+                                y: 8px;
+                                icon: t.icon;
+                                color: root.shown-tool == i ? Theme.text : Theme.muted;
+                                width: 18px;
+                                height: 18px;
                             }
-                        }
-                        if !root.exporting: PillButton {
-                            primary: true;
-                            text: "Export";
-                            icon: Icons.export;
-                            enabled: !root.adding;
-                            clicked => { root.export(); }
-                        }
-                        if !root.exporting && root.export-status != "": HorizontalLayout {
-                            spacing: 6px;
                             Text {
-                                text: root.export-status;
-                                color: root.export-done ? Theme.success : Theme.record;
-                                font-size: Theme.font-small;
-                                wrap: word-wrap;
-                                vertical-alignment: center;
+                                y: 30px;
+                                text: t.label;
+                                color: root.shown-tool == i ? Theme.text : Theme.muted;
+                                font-size: 10px;
                             }
-                            if root.export-done: PillButton {
-                                text: "Show";
-                                clicked => { root.reveal-export(); }
+                            tool-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.choose-tool(i); }
                             }
                         }
                     }
@@ -2209,10 +2384,10 @@ export component Editor inherits Window {
                         clicked => {
                             root.seek-voice-bar(k);
                             root.pick-voiceover(b.voiceover);
-                            if (root.voiceovers-open) {
+                            if (root.shown-tool == 1) {
                                 root.reveal-voiceover += 1;
                             } else {
-                                root.voiceovers-open = true;
+                                root.tool = 1;
                                 reveal-timer.running = true;
                             }
                             keys.focus();
@@ -2570,6 +2745,173 @@ export component Editor inherits Window {
                 text: "Stop";
                 icon: Icons.stop;
                 clicked => { root.stop-voiceover(); }
+            }
+        }
+    }
+
+    // Export: how, and with what beside it.
+    export-keys := FocusScope {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        visible: root.export-panel;
+        // Esc closes it, whatever in it has the keyboard, and Tab doesn't
+        // lead to what's behind it.
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) { root.export-panel = false; return accept; }
+            if (event.text == Key.Tab || event.text == Key.Backtab) { return accept; }
+            reject
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Return && !root.exporting && !root.adding) { root.start-export(); }
+            accept
+        }
+        if root.export-panel: Rectangle {
+            background: #000000a8;
+            TouchArea { clicked => { export-keys.focus(); } }
+            Card {
+                width: 400px;
+                height: export-layout.preferred-height;
+                background: Theme.surface;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: #00000080;
+                TouchArea { clicked => { export-keys.focus(); } }
+                export-layout := VerticalLayout {
+                    padding: 24px;
+                    spacing: 12px;
+                    Text {
+                        text: "Export";
+                        font-size: 18px;
+                        font-weight: 700;
+                        color: Theme.text;
+                    }
+                    HorizontalLayout {
+                        Text { width: 90px; text: "Format"; color: Theme.muted; vertical-alignment: center; }
+                        ComboBox {
+                            model: ["MP4 (H.264)", "WebM (VP9)", "WebM (AV1)", "GIF"];
+                            current-index <=> root.export-format;
+                        }
+                    }
+                    if root.export-format != 3: HorizontalLayout {
+                        Text { width: 90px; text: "Size"; color: Theme.muted; vertical-alignment: center; }
+                        ComboBox {
+                            model: ["Original size", "1080p", "720p"];
+                            current-index <=> root.export-resolution;
+                        }
+                    }
+                    if root.has-audio && root.export-format != 3: Switch {
+                        text: "Reduce background noise";
+                        checked <=> root.export-denoise;
+                    }
+                    if root.has-audio && root.export-format != 3: Switch {
+                        text: "Even out volume";
+                        checked <=> root.export-normalize;
+                    }
+                    if root.has-audio && root.export-format != 3: VerticalLayout {
+                        spacing: 4px;
+                        Switch {
+                            text: "Subtitle file (.srt)";
+                            checked <=> root.export-subtitles;
+                        }
+                        Text {
+                            text: !root.export-subtitles ? "What's said, as a file beside the video, for YouTube and players."
+                                : root.tr-stage == 2 ? "The speech model is downloading; Visor transcribes it once that's here, then exports."
+                                : root.tr-stage == 3 ? "It's being transcribed now; the export starts once that's done."
+                                : !root.tr-made ? "Not transcribed yet: Visor does that first, then exports."
+                                : root.tr-missing != "" ? "Not transcribed yet: " + root.tr-missing + ". Visor does that first, then exports."
+                                : root.tr-lines.length == 0 ? "No one was heard speaking, so there won't be one."
+                                : "Saved beside the video, with the same name.";
+                            color: root.export-subtitles && (!root.tr-made || root.tr-missing != "" || root.tr-lines.length == 0) ? Theme.warning : Theme.faint;
+                            font-size: Theme.font-small;
+                            wrap: word-wrap;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: end;
+                        PillButton {
+                            text: "Cancel";
+                            clicked => { root.export-panel = false; }
+                        }
+                        PillButton {
+                            primary: true;
+                            text: "Export";
+                            icon: Icons.export;
+                            enabled: !root.exporting && !root.adding;
+                            clicked => { root.start-export(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The speech model: whether to download it, and how far that is.
+    if root.model-dialog: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: #000000a8;
+        TouchArea { }
+        Card {
+            width: 420px;
+            height: model-layout.preferred-height;
+            background: Theme.surface;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000080;
+            model-layout := VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Text {
+                    text: root.tr-stage == 1 ? "Download the speech model?" : "Downloading the speech model";
+                    font-size: 18px;
+                    font-weight: 700;
+                    color: Theme.text;
+                }
+                Text {
+                    text: "Visor needs it to turn speech into text: " + root.tr-model-size + ", once. Your recordings are never sent anywhere; it listens on this computer.";
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+                if root.exporting: Text {
+                    text: "Your video is exported after that, with its subtitles.";
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+                if root.tr-stage == 1 && root.tr-note != "": Text {
+                    text: root.tr-note;
+                    color: Theme.warning;
+                    wrap: word-wrap;
+                }
+                if root.tr-stage == 2: ProgressIndicator { progress: root.tr-progress; }
+                if root.tr-stage == 2: Text {
+                    text: root.tr-downloaded;
+                    color: Theme.muted;
+                    font-size: Theme.font-small;
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    if root.tr-stage == 1: PillButton {
+                        text: "Not now";
+                        clicked => { root.download-model(false); keys.focus(); }
+                    }
+                    if root.tr-stage == 1: PillButton {
+                        primary: true;
+                        text: root.tr-note != "" ? "Try again" : "Download";
+                        clicked => { root.download-model(true); keys.focus(); }
+                    }
+                    if root.tr-stage == 2: PillButton {
+                        text: "Cancel";
+                        clicked => { root.cancel-transcribing(); keys.focus(); }
+                    }
+                    if root.tr-stage == 2: PillButton {
+                        text: "Keep editing";
+                        clicked => { root.tr-download-hidden = true; keys.focus(); }
+                    }
+                }
             }
         }
     }

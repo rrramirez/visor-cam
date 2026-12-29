@@ -43,6 +43,9 @@ fn editor() -> (Editor, Rc<RefCell<Vec<&'static str>>>) {
         on_step_line "step line" (_by, _shift);
         on_clear_lines "clear lines" ();
         on_correct_line "correct" (_i, _t);
+        on_export "export" ();
+        on_tool_chosen "tool chosen" ();
+        on_download_model "download" (_yes);
     }
     ui.show().unwrap();
     ui.window()
@@ -142,7 +145,7 @@ fn no_key_takes_the_keyboard_from_the_export_message() {
     ui.set_markers(slint::ModelRc::new(slint::VecModel::from(vec![
         crate::MarkerMark::default(),
     ])));
-    ui.set_markers_open(true);
+    ui.set_tool(3);
     let window = ui.window();
     window.dispatch_event(WindowEvent::KeyPressed { text: "m".into() });
     ui.set_export_card(true);
@@ -162,6 +165,7 @@ fn selected_transcript_lines_take_the_keys_that_act_on_them() {
     ui.set_tr_lines(slint::ModelRc::new(slint::VecModel::from(lines)));
     ui.set_tr_made(true);
     ui.set_has_audio(true);
+    ui.set_tool(2);
     // None selected: the keys do what they always do.
     press(&ui, Key::Backspace);
     assert_eq!(done.take(), ["delete"]);
@@ -215,4 +219,167 @@ fn selected_transcript_lines_take_the_keys_that_act_on_them() {
     ui.set_tr_remaking(true);
     press(&ui, Key::Return);
     assert_eq!(ui.get_tr_editing(), -1);
+}
+
+/// Chooses the tab at `i`.
+fn choose(ui: &Editor, i: i32) {
+    ui.invoke_choose_tool(i);
+    update_timers_and_animations();
+}
+
+#[test]
+fn the_side_panel_shows_only_tools_the_recording_has() {
+    let (ui, done) = editor();
+    ui.set_has_audio(true);
+    ui.set_has_camera(true);
+    choose(&ui, 5);
+    assert_eq!((ui.get_tool(), ui.get_shown_tool()), (5, 5));
+    assert_eq!(done.take(), ["tool chosen"]);
+    // The keyboard stays the editor's.
+    press(&ui, " ");
+    assert_eq!(done.take(), ["play"]);
+    // Without a camera, another; the choice is kept for one with it.
+    ui.set_has_camera(false);
+    assert_eq!((ui.get_tool(), ui.get_shown_tool()), (5, 0));
+    ui.set_tool(2);
+    ui.set_has_audio(false);
+    assert_eq!(ui.get_shown_tool(), 0);
+    // Saved by another version, with tools this one doesn't have.
+    ui.set_tool(42);
+    assert_eq!(ui.get_shown_tool(), 0);
+}
+
+#[test]
+fn changing_tools_keeps_a_correction_and_lets_go_of_lines() {
+    let (ui, done) = editor();
+    ui.set_has_audio(true);
+    ui.set_tr_made(true);
+    ui.set_tool(2);
+    let lines = vec![crate::TranscriptLine::default(); 3];
+    ui.set_tr_lines(slint::ModelRc::new(slint::VecModel::from(lines)));
+    ui.set_tr_chosen(1);
+    ui.set_tr_one(1);
+    update_timers_and_animations();
+    press(&ui, Key::Return);
+    press(&ui, "x");
+    choose(&ui, 0);
+    let done = done.take();
+    assert!(done.contains(&"correct"), "{done:?}");
+    assert!(done.contains(&"clear lines"), "{done:?}");
+    assert_eq!(ui.get_tr_editing(), -1);
+}
+
+#[test]
+fn the_export_dialog_has_the_keyboard_until_it_closes() {
+    let (ui, done) = editor();
+    ui.set_has_audio(true);
+    ui.set_export_panel(true);
+    update_timers_and_animations();
+    press_all(&ui);
+    // Nor does Tab lead to what's behind it.
+    for _ in 0..10 {
+        press(&ui, Key::Tab);
+        press(&ui, "x");
+    }
+    assert_eq!(done.take(), [""; 0]);
+    press(&ui, Key::Escape);
+    assert!(!ui.get_export_panel());
+    press(&ui, " ");
+    assert_eq!(done.take(), ["play"]);
+
+    ui.set_export_panel(true);
+    update_timers_and_animations();
+    press(&ui, Key::Return);
+    assert!(!ui.get_export_panel());
+    assert_eq!(done.take(), ["export"]);
+}
+
+#[test]
+fn escape_puts_the_model_download_away_but_does_not_stop_it() {
+    let (ui, done) = editor();
+    ui.set_tr_stage(1);
+    update_timers_and_animations();
+    press_all(&ui);
+    assert_eq!(done.take(), [""; 0]);
+    press(&ui, Key::Escape);
+    assert_eq!(done.take(), ["download"]);
+
+    ui.set_tr_stage(2);
+    update_timers_and_animations();
+    press_all(&ui);
+    assert_eq!(done.take(), [""; 0]);
+    press(&ui, Key::Escape);
+    assert!(ui.get_tr_download_hidden());
+    // It goes on, and so does editing.
+    press(&ui, " ");
+    assert_eq!(done.take(), ["play"]);
+}
+
+#[test]
+fn escape_gives_the_old_name_back() {
+    let (ui, _) = editor();
+    ui.set_project_title("Demo".into());
+    let titles = Rc::new(RefCell::new(Vec::new()));
+    let (t, weak) = (titles.clone(), ui.as_weak());
+    ui.on_title_edited(move |title| {
+        weak.unwrap().set_project_title(title.clone());
+        t.borrow_mut().push(title.to_string());
+    });
+    ui.invoke_focus_name();
+    press(&ui, "N");
+    assert_eq!(titles.take(), ["N"]);
+    press(&ui, Key::Escape);
+    assert_eq!(titles.take(), ["Demo"]);
+}
+
+#[test]
+fn renaming_starts_from_the_name_shown_and_ends_with_tab() {
+    let (ui, done) = editor();
+    let titles = Rc::new(RefCell::new(Vec::new()));
+    let t = titles.clone();
+    ui.on_title_edited(move |title| t.borrow_mut().push(title.to_string()));
+    ui.set_project_title("Demo".into());
+    ui.invoke_focus_name();
+    press(&ui, Key::Return);
+    // Renamed elsewhere meanwhile: in the Recordings window, say.
+    ui.set_project_title("Library".into());
+    ui.invoke_focus_name();
+    press(&ui, Key::RightArrow);
+    press(&ui, "x");
+    assert_eq!(titles.take(), ["Libraryx"]);
+    press(&ui, Key::Tab);
+    press(&ui, " ");
+    assert_eq!(done.take(), ["play"]);
+    // Nor does a marker's name leave it open.
+    ui.set_tool(3);
+    ui.set_markers(slint::ModelRc::new(slint::VecModel::from(vec![
+        crate::MarkerMark::default(),
+    ])));
+    ui.invoke_focus_name();
+    update_timers_and_animations();
+    assert!(ui.get_renaming());
+    ui.set_focus_marker(0);
+    update_timers_and_animations();
+    press(&ui, "y");
+    assert_eq!(done.take(), ["rename"]);
+    assert!(!ui.get_renaming());
+}
+
+#[test]
+fn a_name_being_typed_goes_on_after_switching_apps() {
+    let (ui, done) = editor();
+    ui.invoke_focus_name();
+    press(&ui, "N");
+    assert_eq!(done.take(), ["title"]);
+    for active in [false, true] {
+        ui.window()
+            .dispatch_event(WindowEvent::WindowActiveChanged(active));
+        update_timers_and_animations();
+    }
+    press(&ui, "x");
+    assert_eq!(done.take(), ["title"]);
+    // Return hands the keyboard back, for good.
+    press(&ui, Key::Return);
+    press(&ui, " ");
+    assert_eq!(done.take(), ["play"]);
 }

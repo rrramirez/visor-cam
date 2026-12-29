@@ -13,6 +13,23 @@ Every change goes through `apply` (edits), `change_markers` or
 `change_blurs`, which push one step, save `project.json` and call
 `refresh_edit_ui` to rebuild the Slint models.
 
+**Side panel.** The rail on the right (`tools`) has a tab per tool, and the panel shows one at a
+time: `tool` is the one chosen, `shown-tool` the one shown, *Clips* if the recording has no camera or
+sound for it. Clicks on the rail are saved (`Settings::editor_tool`), so the next editor starts
+there; what shows a tab to go with something else isn't (**M** shows *Markers*, **B** *Blur*, a
+voiceover's bar *Voice*). Changing tabs keeps a line being corrected and lets go of selected ones,
+or **⌫** would cut lines that aren't in sight. The panel's edge drags (`editor_panel_width`). A new
+tool goes at the end of `tools`, or saved choices point at the wrong one.
+
+**Top bar.** The name (click it to rename; Esc gives the old one back), undo and redo, and *Export…*,
+which gives way to the progress while exporting. What came of an export, or why something couldn't
+be added, is said in a strip below it (`notice`) until dismissed.
+
+**Dialogs.** Export's choices, the speech model's download and the voiceover's panel are drawn over
+the window. The export's has a `FocusScope` of its own around its fields that takes Esc and Tab
+before they do, so that neither the shortcuts nor Tab reach the editor behind it; the others leave the
+keyboard to `keys`, which checks for them first.
+
 **Adding videos.** `add_videos` copies recordings and files in on a thread
 (`import::prepare`, `Prepared::copy`; see [recording.md](recording.md)) while
 the button says *Adding… n%*; `poll_adding` then adds them as one step,
@@ -45,10 +62,10 @@ during the copy keep it where it belongs; if the addition holding that moment
 is undone meanwhile, the new one goes where that one was.
 
 **Voiceovers.** *Record voiceover…*, its panel, countdown and recording, and
-the Voiceovers section are described in [voiceover.md](voiceover.md); each
+the *Voice* tab are described in [voiceover.md](voiceover.md); each
 recording, deletion or *Clip sound* change is one `Step::Voiceovers`.
 
-**Transcript.** The section's state and buttons are in `editor/transcript.rs`,
+**Transcript.** The tab's state and buttons are in `editor/transcript.rs`,
 described in [transcripts.md](transcripts.md); each corrected line is one
 `Step::Line`, and cutting lines is an ordinary edit.
 
@@ -72,7 +89,7 @@ has no waveform.
 The timeline is `Layout::duration` long, which images make shorter than
 `duration_us`: fractions of it are always of the former.
 
-**Speed.** The *Speed* section sets the selected clip's speed and the whole
+**Speed.** *Speed*, under *Clips*, sets the selected clip's speed and the whole
 video's, both with a `SpeedRow` in steps of 0.25. The clip is the one the
 selection covers exactly (`selected_clip`), so clicking a clip offers it and
 any other selection doesn't. `set_clip_speed` is one undo step and selects the
@@ -151,6 +168,10 @@ space.
 - Later siblings in Slint get pointer events first. The selection handles and
   clip edges come after the clips and dimmed parts, so they win over them; an
   open card raises its part with `z`.
+- A property that depends on `root.width` can't set the width of something in the window's layout
+  (a binding loop): the panel has a `preferred-width` and a `min-width`, and the layout shrinks it.
+- An element with one child takes its size limits from it unless the child is placed by hand (`x`,
+  `y`, `width`, `height`). The rail's `Flickable` is, or the window couldn't be taller than the rail.
 - The *Add video…* menu stays open while choosing the place
   (`close-on-click-outside`), so its rows close it themselves, as their last
   statement: closing drops the menu's elements. File pickers open after that

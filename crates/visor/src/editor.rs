@@ -22,6 +22,11 @@ use crate::{BlurBand, BlurRow, Clip, Editor, Gone, MarkerMark, Thumb, Tick};
 
 mod transcript;
 
+/// The side panel's tabs that something else than a click on them shows, as
+/// `tools` in `editor.slint` has them.
+const MARKERS: i32 = 3;
+const BLUR: i32 = 4;
+
 const THUMBNAILS: usize = 24;
 const WAVE_BUCKETS: usize = 600;
 /// How much longer an image gets every 50 ms with its edge held past the
@@ -71,6 +76,9 @@ pub struct EditorWindow {
     /// The transcript as it's saved.
     saved_transcript: RefCell<visor_core::Transcript>,
     section: RefCell<transcript::Section>,
+    /// An export the user asked for that waits for its subtitles: it starts
+    /// once the recording is transcribed.
+    export_after: Cell<Option<ExportChoice>>,
     /// The language picked to transcribe in; `None` to detect it.
     language: RefCell<Option<String>>,
     /// This window, for timers to call back.
@@ -367,6 +375,18 @@ impl ExportChoice {
         Some(transcript.srt(project)).filter(|srt| !srt.is_empty())
     }
 
+    /// Whether that needs something of `project` transcribed first.
+    pub fn waits_for_transcript(
+        self,
+        project: &Project,
+        transcript: &visor_core::Transcript,
+    ) -> bool {
+        self.subtitles
+            && self.format != 3
+            && project.has_sound()
+            && transcript::is_worth_hearing(&transcript.missing(project))
+    }
+
     /// The export options, and the format's name for a summary.
     pub fn options(self) -> (ExportOptions, &'static str) {
         let (format, kind) = match self.format {
@@ -468,17 +488,6 @@ impl EditorWindow {
         ui.set_bubble_mirror(o.mirror);
         ui.set_speed(project.speed() as f32);
         {
-            let folded = app().settings.borrow().folded_sections.clone();
-            let open = |name: &str| !folded.iter().any(|s| s == name);
-            ui.set_edit_open(open("edit"));
-            ui.set_camera_open(open("camera"));
-            ui.set_speed_open(open("speed"));
-            ui.set_thumbnail_open(open("thumbnail"));
-            ui.set_markers_open(open("markers"));
-            ui.set_blur_open(open("blur"));
-            ui.set_tr_open(open("transcript"));
-        }
-        {
             let app = app();
             let settings = app.settings.borrow();
             ui.set_export_format(settings.export_format.clamp(0, 3));
@@ -487,6 +496,8 @@ impl EditorWindow {
             ui.set_export_normalize(settings.export_normalize);
             ui.set_export_subtitles(settings.export_subtitles);
             ui.set_insert_at_playhead(settings.insert_at_playhead);
+            ui.set_tool(settings.editor_tool);
+            ui.set_panel_width(settings.editor_panel_width);
         }
         ui.set_has_audio(project.has_sound());
         ui.set_file_manager(platform::FILE_MANAGER.into());
@@ -524,6 +535,7 @@ impl EditorWindow {
                 transcript: RefCell::default(),
                 saved_transcript: RefCell::default(),
                 section: RefCell::default(),
+                export_after: Cell::default(),
                 language: RefCell::default(),
                 me: weak.clone(),
             }
@@ -571,6 +583,7 @@ impl EditorWindow {
     /// more waits, as either acts on the recording without the take.
     pub fn is_busy(&self) -> bool {
         self.export.borrow().is_some()
+            || self.export_after.get().is_some()
             || self.ui.get_finding_pauses()
             || self.adding.borrow().is_some()
             || self.voiceover_active()
@@ -908,24 +921,21 @@ impl EditorWindow {
             }
             e.save();
         });
-        on!(on_sections_changed, |e| {
-            let folded = [
-                ("edit", e.ui.get_edit_open()),
-                ("camera", e.ui.get_camera_open()),
-                ("speed", e.ui.get_speed_open()),
-                ("thumbnail", e.ui.get_thumbnail_open()),
-                ("markers", e.ui.get_markers_open()),
-                ("blur", e.ui.get_blur_open()),
-                ("transcript", e.ui.get_tr_open()),
-            ]
-            .into_iter()
-            .filter(|(_, open)| !open)
-            .map(|(name, _)| name.to_string())
-            .collect();
+        on!(on_tool_chosen, |e| {
             let app = app();
             let mut settings = app.settings.borrow_mut();
-            settings.folded_sections = folded;
+            settings.editor_tool = e.ui.get_tool();
             settings.save();
+        });
+        on!(on_panel_changed, |e| {
+            let app = app();
+            let mut settings = app.settings.borrow_mut();
+            settings.editor_panel_width = e.ui.get_panel_width();
+            settings.save();
+        });
+        on!(on_dismiss_notice, |e| {
+            e.ui.set_add_error("".into());
+            e.ui.set_export_status("".into());
         });
         on!(on_speed_changed, |e| {
             let speed = f64::from(e.ui.get_speed()).clamp(
@@ -986,6 +996,11 @@ impl EditorWindow {
         on!(on_save_thumbnail, |e| e.save_thumbnail());
         on!(on_export, |e| e.start_export());
         on!(on_cancel_export, |e| {
+            if e.export_after.take().is_some() {
+                e.ui.set_exporting(false);
+                e.ui.set_export_status("Export cancelled".into());
+                e.cancel_transcribing();
+            }
             if let Some(job) = &*e.export.borrow() {
                 job.cancel.store(true, Ordering::Relaxed);
             }
@@ -1093,7 +1108,7 @@ impl EditorWindow {
             let text = String::new();
             markers.insert(index, Marker { at_us: at, text });
         });
-        self.ui.set_markers_open(true);
+        self.ui.set_tool(MARKERS);
         self.ui.set_new_marker(index as i32);
     }
 
@@ -1157,7 +1172,7 @@ impl EditorWindow {
                 });
             }
         });
-        self.ui.set_blur_open(true);
+        self.ui.set_tool(BLUR);
         self.pick_blur(index as i32);
     }
 
@@ -1888,7 +1903,7 @@ impl EditorWindow {
     ) -> Result<(), String> {
         let refused = if paths.is_empty() {
             Some("Nothing to add.")
-        } else if self.export.borrow().is_some() {
+        } else if self.export.borrow().is_some() || self.export_after.get().is_some() {
             Some("Wait for the export to finish, then add it.")
         } else if self.ui.get_finding_pauses() {
             Some("Wait for Remove pauses to finish, then add it.")
@@ -2478,7 +2493,17 @@ impl EditorWindow {
             settings.export_subtitles = choice.subtitles;
             settings.save();
         }
-        if let Err(e) = self.export_with(choice, None) {
+        self.ui.set_add_error("".into());
+        if self.export_after.get().is_some() || self.voiceover_active() {
+            return;
+        }
+        // Also for one being made again, which replaces these lines.
+        let waits = choice.waits_for_transcript(&self.project.borrow(), &self.transcript.borrow())
+            || (choice.subtitles && choice.format != 3 && self.transcript_is_coming());
+        if waits {
+            self.export_once_transcribed(choice);
+        } else if let Err(e) = self.export_with(choice, None) {
+            self.ui.set_export_done(false);
             self.ui.set_export_status(e.into());
         }
     }
@@ -2492,7 +2517,7 @@ impl EditorWindow {
     /// `reply` hears where it was written. Refused while exporting already,
     /// or adding videos (it would leave them out).
     pub fn agent_export(&self, choice: ExportChoice, reply: ExportReply) -> Result<(), String> {
-        if self.export.borrow().is_some() {
+        if self.export.borrow().is_some() || self.export_after.get().is_some() {
             return Err("The editor is already exporting it; try again once that's done.".into());
         }
         if self.adding.borrow().is_some() {
@@ -2713,6 +2738,8 @@ impl EditorWindow {
                 detail.push(util::clock(self.project.borrow().output_duration()));
                 if job.subtitles {
                     detail.push("Subtitle file".into());
+                } else if job.choice.subtitles && job.choice.format != 3 && has_audio {
+                    detail.push("No subtitles: no one was heard".into());
                 }
                 self.ui.set_export_done(true);
                 self.ui.set_export_status(format!("Saved {name}").into());
@@ -2773,7 +2800,7 @@ impl EditorWindow {
         self.ui.set_voice_bars(ModelRc::new(VecModel::from(bars)));
     }
 
-    /// The Voiceovers section's rows.
+    /// The *Voice* tab's rows.
     fn show_voiceovers(&self) {
         let rows: Vec<crate::VoiceoverRow> = {
             let p = self.project.borrow();
@@ -4450,6 +4477,46 @@ mod tests {
         c.format = 0;
         c.subtitles = false;
         assert_eq!(c.srt(&p, &t), None);
+    }
+
+    #[test]
+    fn subtitles_wait_for_what_is_not_transcribed() {
+        let sounding = |p: &Project| {
+            let mut p = p.clone();
+            p.tracks.mic = Some(visor_core::project::Track {
+                file: "mic.m4a".into(),
+                ..Default::default()
+            });
+            p
+        };
+        let project = Project::new("Demo", "2026-01-01T00:00:00Z", 10_000_000);
+        let mut t = visor_core::Transcript::default();
+        let with = ExportChoice {
+            format: 0,
+            size: 1,
+            reduce_noise: false,
+            even_volume: false,
+            subtitles: true,
+        };
+        assert!(with.waits_for_transcript(&sounding(&project), &t));
+        // Not wanted, in a GIF, or nothing to hear.
+        let without = ExportChoice {
+            subtitles: false,
+            ..with
+        };
+        assert!(!without.waits_for_transcript(&sounding(&project), &t));
+        let gif = ExportChoice { format: 3, ..with };
+        assert!(!gif.waits_for_transcript(&sounding(&project), &t));
+        assert!(!with.waits_for_transcript(&project, &t));
+
+        // All of it transcribed, but for a gap no one speaks in.
+        t.add_recorded(visor_core::Range(0, 9_500_000), vec![]);
+        assert!(!with.waits_for_transcript(&sounding(&project), &t));
+        // More recorded since.
+        let mut more = sounding(&project);
+        more.duration_us = 14_000_000;
+        more.edit = visor_core::EditList::full(14_000_000);
+        assert!(with.waits_for_transcript(&more, &t));
     }
 
     #[test]

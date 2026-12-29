@@ -9,7 +9,7 @@ cut by, and to export as subtitles. Everything is heard on this computer.
 | `visor-media` `listen.rs` | `Listener`: a recording's sound, or a voiceover's, as 16 kHz mono |
 | `visor-speech` | whisper.cpp (`Speech`), the models and their download (`Model`), `transcribe` |
 | `visor` `app/speech.rs` | the background job, downloads, Preferences |
-| `visor` `editor/transcript.rs` | the editor's *Transcript* section |
+| `visor` `editor/transcript.rs` | the editor's *Transcript* tab |
 
 ## How it works
 
@@ -49,11 +49,23 @@ job.
 quantized, from Hugging Face, in the data folder's `Visor/models`. Each file is pinned to a
 revision and used only if its SHA-256 matches. A download that breaks off goes on where it was;
 one that's cancelled leaves nothing. Downloading starts only from the user's click, in the editor
-or Preferences, never from an agent or the setting that transcribes new recordings.
+or Preferences, never from an agent or the setting that transcribes new recordings. In the editor
+it's a dialog (`model-dialog`, up while `tr-stage` is asking or downloading): *Keep editing* or Esc
+puts it away while the download goes on, with its progress in the tab. If the download fails while
+it's up, it says why and offers to try again; once put away it doesn't come back, and the tab says so.
+
+**Export with subtitles.** If they're wanted and something isn't transcribed
+(`ExportChoice::waits_for_transcript`, which ignores gaps under a second as the *Transcribe the
+rest* note does), or it's being transcribed again, the choice waits in `export_after` while the recording is transcribed, downloading
+the model first if it has to; then the export starts. To the rest of the editor it's an export
+already: `exporting` is set, `is_busy` is true and an agent's export is refused. *Cancel* stops
+both, *Not now* goes back to the export's choices, and a failure says why instead of exporting
+without them. An agent's export never waits: it has no subtitles if there's no transcript.
 
 **Corrections.** `correct` marks a line `edited`. Undo is a `Step::Line` with the line's voice, start and
 text, not its index, as lines may have been added since. Transcribing everything again loses
-corrections (the editor asks first) and drops those steps; lines can't be corrected while that runs.
+corrections (the editor asks first) and drops those steps; lines can't be corrected while that runs or waits
+for its model.
 
 **Undo.** Undoing an addition or a voiceover leaves its lines in memory, so redo has them, but not in
 the file (`Transcript::kept`): every save of the project saves the transcript too if what's kept of
