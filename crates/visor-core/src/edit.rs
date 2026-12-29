@@ -129,6 +129,13 @@ impl EditList {
         }
     }
 
+    /// Puts back `range`, which no clip has, as clip `index`.
+    pub(crate) fn insert_clip(&mut self, index: usize, range: Range) {
+        let before = self.clone();
+        self.keep.insert(index.min(self.keep.len()), range);
+        self.carry_lead(&before);
+    }
+
     /// Adds the clips of `other`, another recording's edit, in its order,
     /// just before source time `place` plays or last without one: that
     /// recording put at source time `offset`, past every clip here. What it
@@ -263,15 +270,27 @@ impl EditList {
         end: bool,
         t: Micros,
     ) -> Option<Self> {
+        self.with_clip_edge_moved_within(Range(0, duration), index, end, t)
+    }
+
+    /// [`with_clip_edge_moved`](Self::with_clip_edge_moved), going out no
+    /// further than `bounds` (which the clip is inside of).
+    pub(crate) fn with_clip_edge_moved_within(
+        &self,
+        bounds: Range,
+        index: usize,
+        end: bool,
+        t: Micros,
+    ) -> Option<Self> {
         let r = *self.keep.get(index)?;
         let others = self.keep.iter().enumerate().filter(|&(i, _)| i != index);
         let mut edit = self.clone();
         if end {
             let limit = others.map(|(_, o)| o.0).filter(|&s| s >= r.1).min();
-            edit.keep[index].1 = t.clamp(r.0, limit.unwrap_or(duration).min(duration));
+            edit.keep[index].1 = t.clamp(r.0, limit.unwrap_or(bounds.1).min(bounds.1));
         } else {
             let limit = others.map(|(_, o)| o.1).filter(|&e| e <= r.0).max();
-            edit.keep[index].0 = t.clamp(limit.unwrap_or(0), r.1);
+            edit.keep[index].0 = t.clamp(limit.unwrap_or(0).max(bounds.0), r.1);
         }
         if edit.keep[index].is_empty() {
             if edit.keep.len() == 1 {

@@ -418,6 +418,7 @@ fn recording(
                 duration_us,
                 tracks,
                 added: true,
+                still: false,
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
@@ -536,6 +537,7 @@ fn video(
             duration_us: info.duration,
             tracks,
             added: true,
+            still: false,
         }],
         edit: EditList::full(info.duration),
         markers: Vec::new(),
