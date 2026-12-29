@@ -3,7 +3,7 @@
 Agents control Visor through MCP tools (`visor mcp`, `crates/visor/src/mcp.rs`) or the same
 commands on the command line (`crates/visor/src/cli.rs`). Both send a JSON command to the
 running app (`crate::instance`), which answers in `crates/visor/src/app/agent.rs`; what edits
-do is worked out in `app/agent_edits.rs`. Off until the user turns on agent control.
+do is worked out in `app/agent_edits.rs`, and transcripts are in `app/agent/transcripts.rs`. Off until the user turns on agent control.
 
 ## How it works
 
@@ -11,7 +11,8 @@ do is worked out in `app/agent_edits.rs`. Off until the user turns on agent cont
 objects (`edit_args`, `finish_args`, `add_args`, `start_args`) and resolves paths and `~`
 before sending (`with_absolute_folder`). Replies are JSON with `ok` and the fields, or `ok:
 false` and an `error` written for the agent to act on. A command the app answers later
-(starting, stopping, rendering a frame, finding dead time, adding videos, exporting) keeps
+(starting, stopping, rendering a frame, finding dead time, adding videos, exporting,
+transcribing) keeps
 its `Reply` channel until then; the client waits up to 10 minutes.
 
 **Which recording.** Edits take `folder`, else the recording the agent last stopped.
@@ -64,6 +65,17 @@ the editor) but not recorded; see [voiceover.md](voiceover.md).
 recording from video files (`import::new_recording`, see [recording.md](recording.md)) on a
 thread, then answers with its state and makes it the recording later edits act on.
 
+**Transcripts.** `transcribe_recording` listens to what isn't transcribed yet, or everything
+`again`: in the recording's editor when it's open (`EditorWindow::agent_transcribe`, shown and
+cancellable), else on a thread, holding the folder as an export does. The project can change
+meanwhile, and an editor can open: what was heard is added to whichever has the recording once
+it's done (`agent_transcribed`). It refuses when the speech model isn't here, since only the user
+can start that download. `get_transcript` numbers the lines as they play in the edited video:
+`start_seconds` and `end_seconds` are the video's (the one place agents get those), `recorded`
+the stretches to give `remove_from_recording`. With `find` it gives only where something is said.
+Numbers change with every cut, so `edit_transcript` goes by the latest. See
+[transcripts.md](transcripts.md).
+
 **Exporting.** `export_recording` takes the user's last export choices for anything not given
 (`ExportChoice::last`, `export_choice`). With the editor open it runs there
 (`EditorWindow::agent_export`), shown and cancellable, and refused while the editor exports or
@@ -82,7 +94,7 @@ exist yet, and `get_recording` lists them with `in_progress` (bytes 0 until the 
 - Edits never apply while a recording is being recorded onto: its final save would overwrite
   them.
 - Agents can't delete recordings, and nothing they do leaves the computer except the frames
-  they ask for with `view_frame`, which go to the agent.
+  they ask for with `view_frame` and the text of a transcript, which go to the agent.
 
 ## Gotchas
 

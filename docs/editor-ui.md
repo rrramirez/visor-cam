@@ -48,6 +48,10 @@ is undone meanwhile, the new one goes where that one was.
 the Voiceovers section are described in [voiceover.md](voiceover.md); each
 recording, deletion or *Clip sound* change is one `Step::Voiceovers`.
 
+**Transcript.** The section's state and buttons are in `editor/transcript.rs`,
+described in [transcripts.md](transcripts.md); each corrected line is one
+`Step::Line`, and cutting lines is an ordinary edit.
+
 **Timeline.** It shows the whole recording laid out by `visor_core::Layout`:
 each clip in the order it plays, with what was deleted next to it (dimmed)
 where it would come back. Every source time has one place on it, so a

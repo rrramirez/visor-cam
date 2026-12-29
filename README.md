@@ -94,6 +94,15 @@ Electron) and FFmpeg. See [DESIGN.md](DESIGN.md) for the architecture.
      shows in the bubble there. A voiceover moves with the clips it covers;
      a lane under the clips shows where each plays (click one to go there),
      and the Voiceovers section lists them to jump to or delete.
+   - **Transcript**: *Transcribe* writes down what's said, on this computer:
+     your microphone, the computer's sound, added videos and voiceovers. The
+     first time, Visor asks before it downloads a speech model (191 MB; a more
+     accurate, slower one of 575 MB can be chosen in Preferences). Click a line
+     to go there, double-click to correct it, select lines (**⇧**- or
+     **⌘**-click) and press **⌫** to cut them from the video. The language is
+     detected, or you pick one. After adding something, *Transcribe the rest*
+     adds what's new. Preferences can have new recordings transcribed on their
+     own.
    - *Remove pauses* finds every stretch of 2 seconds or more where the screen
      stays still and nothing is heard, and removes them all in one step. It
      leaves a moment around what happens, and ignores a spinner or a clock
@@ -112,7 +121,9 @@ Electron) and FFmpeg. See [DESIGN.md](DESIGN.md) for the architecture.
      720p, optionally with *Reduce background noise* and *Even out volume*
      (to -16 LUFS; both apply to the export, not the preview). Files go to the
      recording's `exports/` folder. MP4 and WebM exports have a chapter
-     for each marker, named after it, so players can jump between steps.
+     for each marker, named after it, so players can jump between steps. With
+     a transcript, *Subtitle file (.srt)* saves subtitles beside the MP4 or
+     WebM, with the same name.
 
 Recordings are saved to `~/Movies/Visor/<date time> Recording/` (configurable
 in Preferences) as separate tracks plus `project.json`, so edits are
@@ -182,6 +193,10 @@ visor marker add 42 "Step 3: share"          # markers on a stopped recording
 visor blur add 0.6 0.05 0.35 0.1 --from 5 --to 20   # hide an area (fractions)
 visor set --name "Tour" --speed 1.25 --bubble off
 visor export --format mp4 --size 1080p       # waits until it's written
+visor transcribe                             # write down what's said, on this computer
+visor transcript --find "settings"           # where it's said, with the times to cut
+visor transcript correct 3 "Open Settings."  # fix a line
+visor export --subtitles on                  # ...with an .srt file beside the video
 visor frame 15                               # save the frame at 0:15 as a JPEG
 visor dead-time                              # where nothing happens, to remove
 visor help                                   # every option
@@ -209,12 +224,14 @@ can use (its token is in your settings folder).
 ### macOS
 
 ```sh
-brew install ffmpeg pkgconf x264 libvpx opus svt-av1
+brew install ffmpeg pkgconf x264 libvpx opus svt-av1 cmake
 curl https://sh.rustup.rs -sSf | sh      # if you don't have Rust
 cargo test --workspace
 cargo run -p visor                       # the app
 scripts/package-macos.sh                 # dist/Visor.app and dist/Visor-<version>.dmg
 ```
+
+`cmake` builds the speech engine ([whisper.cpp](https://github.com/ggml-org/whisper.cpp)).
 
 Development builds link Homebrew's FFmpeg. Packaging instead builds a
 minimal FFmpeg 7.1 (`scripts/build-ffmpeg-macos.sh`: only the codecs, formats
@@ -241,7 +258,7 @@ bump the version in `Cargo.toml`, add the release notes to
 
 ### Linux
 
-Needs FFmpeg 7, PipeWire, GTK 3 and appindicator development packages (see
+Needs CMake, FFmpeg 7, PipeWire, GTK 3 and appindicator development packages (see
 `docker/linux.Dockerfile` for the exact Debian list). To build and test in a
 container:
 
@@ -251,7 +268,7 @@ scripts/linux-check.sh
 
 ### Windows
 
-Needs an FFmpeg 7.1 shared development build (`FFMPEG_DIR`) and the MSVC
+Needs an FFmpeg 7.1 shared development build (`FFMPEG_DIR`), CMake and the MSVC
 toolchain; then `cargo build -p visor`.
 
 ## Developer tools
