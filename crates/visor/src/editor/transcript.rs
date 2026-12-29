@@ -46,6 +46,16 @@ pub(super) struct Section {
 pub type TranscribeReply = Box<dyn FnOnce(Result<(PathBuf, Project, Transcript), String>)>;
 
 impl Section {
+    /// Transcribing, or about to once the model is here.
+    fn underway(&self) -> bool {
+        self.running.is_some() || self.then_transcribe
+    }
+
+    /// What's underway replaces every line.
+    fn redoing(&self) -> bool {
+        self.underway() && self.again
+    }
+
     /// It's saved: it doesn't say any more that it couldn't be.
     fn saved(&mut self) {
         if self.note.starts_with(NOT_SAVED) {
@@ -292,7 +302,9 @@ impl EditorWindow {
         self.export_after.set(Some(choice));
         self.ui.set_exporting(true);
         self.ui.set_export_done(false);
-        self.transcribe(false);
+        // One waiting for the model stays as it was asked for.
+        let again = self.section.borrow().redoing();
+        self.transcribe(again);
         if self.section.borrow().asking
             || self.section.borrow().then_transcribe
             || self.transcribing()
@@ -518,6 +530,11 @@ impl EditorWindow {
     pub fn agent_transcribing_failed(&self, why: &str) {
         self.section.borrow_mut().note = why.into();
         self.show_transcript_state();
+    }
+
+    /// Whether lines are on their way, the user's or an agent's doing.
+    pub(super) fn transcript_is_coming(&self) -> bool {
+        self.section.borrow().underway() || app().is_agent_transcribing(&self.dir)
     }
 
     pub fn transcribing(&self) -> bool {
@@ -883,6 +900,22 @@ mod tests {
         assert_eq!(playing_at(&placed, 6 * S + 1), Some(2));
         assert_eq!(playing_at(&placed, 9 * S), None);
         assert_eq!(playing_at(&[], 0), None);
+    }
+
+    #[test]
+    fn what_waits_for_the_model_is_underway() {
+        let mut s = Section::default();
+        assert!(!s.underway() && !s.redoing());
+        // Left from the last time.
+        s.again = true;
+        assert!(!s.redoing());
+        s.then_transcribe = true;
+        assert!(s.underway() && s.redoing());
+        s.then_transcribe = false;
+        s.running = Some(Arc::default());
+        assert!(s.redoing());
+        s.again = false;
+        assert!(s.underway() && !s.redoing());
     }
 
     #[test]

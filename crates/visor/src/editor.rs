@@ -2499,7 +2499,7 @@ impl EditorWindow {
         }
         // Also for one being made again, which replaces these lines.
         let waits = choice.waits_for_transcript(&self.project.borrow(), &self.transcript.borrow())
-            || (choice.subtitles && choice.format != 3 && self.transcribing());
+            || (choice.subtitles && choice.format != 3 && self.transcript_is_coming());
         if waits {
             self.export_once_transcribed(choice);
         } else if let Err(e) = self.export_with(choice, None) {
