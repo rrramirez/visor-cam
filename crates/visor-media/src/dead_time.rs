@@ -73,9 +73,9 @@ pub fn find(
     let audio: Vec<_> = [TrackKind::Mic, TrackKind::System, TrackKind::Voice]
         .into_iter()
         .filter(|&k| project.has_track(k))
-        .map(|k| project.parts(k))
+        .map(|k| (k, project.parts(k)))
         .collect();
-    sounds(dir, &audio, project.duration_us, cancel, &mut active)?;
+    sounds(dir, project, &audio, cancel, &mut active)?;
     Ok(quiet_stretches(
         active,
         project.duration_us,
@@ -187,14 +187,15 @@ fn differing(a: &[u8], b: &[u8], max: usize) -> usize {
 /// its own background noise: music playing doesn't drown out talking.
 fn sounds(
     dir: &Path,
-    tracks: &[Vec<Part>],
-    duration: Micros,
+    project: &Project,
+    tracks: &[(TrackKind, Vec<Part>)],
     cancel: &AtomicBool,
     active: &mut Vec<Range>,
 ) -> anyhow::Result<()> {
-    let windows = (duration / WINDOW) as usize + 1;
+    let stills = project.stills();
+    let windows = (project.duration_us / WINDOW) as usize + 1;
     let mut heard = vec![false; windows];
-    for parts in tracks {
+    for (kind, parts) in tracks {
         let mut sums = vec![(0f64, 0u32); windows];
         let mut reader = AudioReader::open_parts(dir, parts)?;
         while let Some((at, samples)) = reader.next_chunk()? {
@@ -211,7 +212,22 @@ fn sounds(
             .into_iter()
             .map(|(sum, n)| (sum / f64::from(n.max(1))).sqrt() as f32)
             .collect();
-        add_heard(&levels, &mut heard);
+        // An image, or a take without this track, is silent as nothing was
+        // recorded there: that says nothing of the noise where it was. The
+        // silence around a voiceover is its quiet, though.
+        let measured = |w: Range| {
+            !stills.iter().any(|s| s.0 < w.1 && w.0 < s.1)
+                && (*kind == TrackKind::Voice
+                    || parts
+                        .iter()
+                        .any(|p| p.file.is_some() && p.start <= w.0 && w.1 <= p.end))
+        };
+        let recorded: Vec<f32> = (0u64..)
+            .zip(&levels)
+            .filter(|(i, _)| measured(Range(i * WINDOW, (i + 1) * WINDOW)))
+            .map(|(_, &level)| level)
+            .collect();
+        add_heard(&levels, loudness_threshold(&recorded), &mut heard);
     }
     let mut run_start = None;
     for (i, &heard) in heard.iter().chain([&false]).enumerate() {
@@ -229,16 +245,15 @@ fn sounds(
     Ok(())
 }
 
-/// Marks where a track with these `levels` is heard, above its own noise.
-fn add_heard(levels: &[f32], heard: &mut [bool]) {
-    let threshold = loudness_threshold(levels);
+/// Marks where a track with these `levels` is heard, above `threshold`.
+fn add_heard(levels: &[f32], threshold: f32, heard: &mut [bool]) {
     for (heard, &level) in heard.iter_mut().zip(levels) {
         *heard |= level > threshold;
     }
 }
 
 /// The level above which something is heard: well over the background
-/// noise, taken as the level of the quietest tenth of the recording.
+/// noise, taken as the level of the quietest tenth of what was recorded.
 fn loudness_threshold(levels: &[f32]) -> f32 {
     let mut sorted = levels.to_vec();
     sorted.sort_by(f32::total_cmp);
@@ -351,11 +366,11 @@ mod tests {
     fn talking_is_heard_over_louder_music() {
         let mut heard = vec![false; 100];
         // Music playing throughout, then talking, quieter, now and then.
-        add_heard(&[0.1; 100], &mut heard);
+        add_heard(&[0.1; 100], loudness_threshold(&[0.1; 100]), &mut heard);
         let talk: Vec<f32> = (0..100)
             .map(|i| if i % 10 < 3 { 0.03 } else { 0.001 })
             .collect();
-        add_heard(&talk, &mut heard);
+        add_heard(&talk, loudness_threshold(&talk), &mut heard);
         let expected: Vec<bool> = (0..100).map(|i| i % 10 < 3).collect();
         assert_eq!(heard, expected);
     }

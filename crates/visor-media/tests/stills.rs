@@ -405,3 +405,30 @@ fn an_image_blurred_whole_stays_so_when_it_shows_for_longer() {
     assert_eq!(blurred_in_preview(&dir, &project, &at), [true; 4]);
     cleanup(&dir);
 }
+
+#[test]
+fn an_image_doesnt_hide_the_pauses_in_a_noisy_recording() {
+    let (dir, mut project) = checkerboard_project("stills-noise", 640, 360, 10);
+    write_halves(&dir.join("screen.mp4"), 640, 360, 10 * FPS);
+    // Talking for 3 s, then only the room's steady noise.
+    let mic = dir.join("mic.m4a");
+    write_tone_with(&mic, 10 * S, |t| if t < 3 * S { 0.5 } else { 0.02 });
+    project.tracks.mic = Some(visor_core::Track {
+        file: "mic.m4a".into(),
+        ..Default::default()
+    });
+    let title = dir.join("title.png");
+    halves(640, 360).save(&title).unwrap();
+    let find = |project: &Project| {
+        visor_media::dead_time::find(&dir, project, 2 * S, &AtomicBool::new(false)).unwrap()
+    };
+    let before = find(&project);
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert!(before[0].0 > 3 * S, "{before:?}");
+    add(&dir, &mut project, &[title], None);
+    let after = find(&project);
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert_eq!(after[0].0, before[0].0);
+    assert!(after[0].1 > 9 * S && after[0].1 <= 10 * S, "{after:?}");
+    cleanup(&dir);
+}
