@@ -8,13 +8,17 @@ import { IconButton, PillButton, SectionLabel, Card, CollapsibleSection, LevelMe
 
 // A clip: where it plays, where it is with what was deleted next to it
 // (which moves with it), where its part of the recording starts (as a
-// fraction of the recording), and how long it is.
+// fraction of the recording), how wide all of the recording would be at its
+// speed (as a fraction of the timeline), its speed ("2×", or nothing at
+// normal speed), and how long it is.
 export struct Clip {
     start: float,
     end: float,
     block-start: float,
     block-end: float,
     src-start: float,
+    content-width: float,
+    speed: string,
     label: string,
 }
 
@@ -43,12 +47,14 @@ export struct BlurRow {
 }
 
 // A stretch deleted from the recording: where it is on the timeline, where
-// it starts in the recording (a fraction of it), the clip it would come
-// back at, and how long it is.
+// it starts in the recording (a fraction of it), how wide all of the
+// recording would be at its clip's speed, the clip it would come back at, and
+// how long it is.
 export struct Gone {
     start: float,
     end: float,
     src-start: float,
+    content-width: float,
     clip: int,
     label: string,
 }
@@ -239,6 +245,29 @@ component CutEdge inherits Rectangle {
     }
 }
 
+// Picks a speed, 0.5× to 2×, in steps of 0.25.
+component SpeedRow inherits HorizontalLayout {
+    in-out property <float> speed;
+    callback released();
+    spacing: 8px;
+    Slider {
+        minimum: 0.5;
+        maximum: 2.0;
+        step: 0.25;
+        value <=> root.speed;
+        changed(v) => { root.speed = round(v * 4) / 4; }
+        released => { root.released(); }
+    }
+    Text {
+        width: 44px;
+        text: (round(root.speed * 100) / 100) + "×";
+        color: root.speed == 1 ? Theme.muted : Theme.text;
+        font-weight: 600;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
 export component Editor inherits Window {
     title: "Visor — " + root.project-title;
     preferred-width: 1180px;
@@ -267,6 +296,11 @@ export component Editor inherits Window {
     // Playback and export speed, 0.5–2.0.
     in-out property <float> speed: 1.0;
     in property <string> speed-label;
+    // The clip selected (all of it, and nothing else), or -1; its own speed,
+    // and what that makes with the whole video's.
+    in property <int> speed-clip: -1;
+    in-out property <float> clip-speed: 1.0;
+    in property <string> clip-speed-label;
     // Which sidebar sections are unfolded.
     in-out property <bool> edit-open: true;
     in-out property <bool> camera-open: true;
@@ -578,6 +612,8 @@ export component Editor inherits Window {
     callback step(int);
     callback bubble-changed();
     callback speed-changed();
+    // The selected clip's own speed.
+    callback clip-speed-changed(float);
     callback sections-changed();
     callback title-edited(string);
     // Puts the cursor in the name field with the name selected, so typing
@@ -1254,24 +1290,31 @@ export component Editor inherits Window {
                                 title: "SPEED";
                                 open <=> root.speed-open;
                                 toggled => { root.sections-changed(); }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    Slider {
-                                        minimum: 0.5;
-                                        maximum: 2.0;
-                                        value <=> root.speed;
-                                        // Snap to 0.05 steps.
-                                        changed(v) => { root.speed = round(v * 20) / 20; }
-                                        released => { root.speed-changed(); }
-                                    }
-                                    Text {
-                                        width: 44px;
-                                        text: (round(root.speed * 100) / 100) + "×";
-                                        color: root.speed == 1 ? Theme.muted : Theme.text;
-                                        font-weight: 600;
-                                        horizontal-alignment: right;
-                                        vertical-alignment: center;
-                                    }
+                                // The selected clip's own, on top of which
+                                // the whole video's goes.
+                                Text {
+                                    text: root.speed-clip >= 0 ? "Selected clip" : "Click a clip on the timeline to give it a speed of its own.";
+                                    wrap: word-wrap;
+                                    color: Theme.muted;
+                                    font-size: Theme.font-small;
+                                }
+                                if root.speed-clip >= 0: SpeedRow {
+                                    speed <=> root.clip-speed;
+                                    released => { root.clip-speed-changed(root.clip-speed); keys.focus(); }
+                                }
+                                if root.speed-clip >= 0 && root.clip-speed-label != "": Text {
+                                    text: root.clip-speed-label;
+                                    color: Theme.faint;
+                                    font-size: Theme.font-small;
+                                }
+                                Text {
+                                    text: "Whole video";
+                                    color: Theme.muted;
+                                    font-size: Theme.font-small;
+                                }
+                                SpeedRow {
+                                    speed <=> root.speed;
+                                    released => { root.speed-changed(); }
                                 }
                                 HorizontalLayout {
                                     spacing: 6px;
@@ -1533,7 +1576,7 @@ export component Editor inherits Window {
                 // select it.
                 for c[i] in root.clips: Rectangle {
                     property <bool> moving: root.moving-clip == i;
-                    property <length> content-w: track.width;
+                    property <length> content-w: c.content-width * track.width;
                     property <length> content-x: -c.src-start * self.content-w;
                     // A gap from the clip before.
                     property <length> gap: c.start > 0 && !self.moving ? 2px : 0;
@@ -1551,13 +1594,24 @@ export component Editor inherits Window {
                         y: 0;
                         height: 14px;
                         background: clip-touch.has-hover || parent.moving ? Theme.surface-3 : Theme.surface-2;
-                        Text {
+                        // Its speed first: what a narrow one still shows.
+                        clip-speed-text := Text {
                             x: 6px;
+                            text: c.speed;
+                            color: Theme.text;
+                            font-size: 10px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            visible: c.speed != "" && parent.width > self.preferred-width + 8px;
+                        }
+                        Text {
+                            property <length> after: c.speed != "" ? clip-speed-text.preferred-width + 6px : 0px;
+                            x: 6px + self.after;
                             text: c.label;
                             color: Theme.muted;
                             font-size: 10px;
                             vertical-alignment: center;
-                            visible: parent.width > self.preferred-width + 12px;
+                            visible: parent.width > self.after + self.preferred-width + 12px;
                         }
                     }
                     for t in root.thumbs: Image {
@@ -1635,9 +1689,9 @@ export component Editor inherits Window {
                         clip: true;
                         background: Theme.bg;
                         for t in root.thumbs: Image {
-                            x: -g.src-start * track.width + t.start * track.width;
+                            x: (t.start - g.src-start) * g.content-width * track.width;
                             y: 16px;
-                            width: (t.end - t.start) * track.width;
+                            width: (t.end - t.start) * g.content-width * track.width;
                             height: 46px;
                             source: t.image;
                             image-fit: cover;

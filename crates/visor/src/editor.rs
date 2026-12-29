@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
 use visor_core::project::BubbleShape;
-use visor_core::{Addition, Blur, EditList, Layout, Marker, Micros, Project, TrackKind};
+use visor_core::{Addition, Blur, EditList, Layout, Marker, Micros, Project, Speed, TrackKind};
 use visor_media::dead_time;
 use visor_media::player::Player;
 use visor_media::{ExportFormat, ExportOptions};
@@ -583,16 +583,14 @@ impl EditorWindow {
             let t = e.source_at(f);
             e.control().seek(t);
         });
-        on!(on_selection_changed, |e, _a, _b| e
-            .ui
-            .set_kept_label(e.kept_label().into()));
+        on!(on_selection_changed, |e, _a, _b| e.show_selection());
         on!(on_set_in, |e| {
             let p = e.position_fraction();
             e.ui.set_sel_start(p);
             if e.ui.get_sel_end() <= p {
                 e.ui.set_sel_end((p + 0.05).min(1.0));
             }
-            e.ui.set_kept_label(e.kept_label().into());
+            e.show_selection();
         });
         on!(on_set_out, |e| {
             let p = e.position_fraction();
@@ -600,7 +598,7 @@ impl EditorWindow {
                 e.ui.set_sel_start((p - 0.05).max(0.0));
             }
             e.ui.set_sel_end(p);
-            e.ui.set_kept_label(e.kept_label().into());
+            e.show_selection();
         });
         on!(on_delete_selection, |e| {
             if let Some((a, b)) = e.selection() {
@@ -728,10 +726,7 @@ impl EditorWindow {
                 .ok()
                 .and_then(|i| e.layout().clip_span(i));
             if let Some((a, b)) = span {
-                let d = e.duration().max(1) as f64;
-                e.ui.set_sel_start((a as f64 / d) as f32);
-                e.ui.set_sel_end((b as f64 / d) as f32);
-                e.ui.set_kept_label(e.kept_label().into());
+                e.select(a, b);
             }
         });
         let w = weak.clone();
@@ -827,6 +822,9 @@ impl EditorWindow {
             e.control().set_speed(speed);
             e.save();
             e.refresh_edit_ui();
+        });
+        on!(on_clip_speed_changed, |e, speed| {
+            e.set_clip_speed(Speed::nearest(f64::from(speed)));
         });
         on!(on_add_marker, |e| e.add_marker());
         on!(on_rename_marker, |e, i, text| e
@@ -1224,7 +1222,51 @@ impl EditorWindow {
 
     /// Timeline position `f` (0..1) in timeline time.
     fn display_at(&self, f: f32) -> Micros {
-        (f64::from(f.clamp(0.0, 1.0)) * self.duration() as f64) as Micros
+        (f64::from(f.clamp(0.0, 1.0)) * self.layout().duration() as f64) as Micros
+    }
+
+    /// Selects timeline time `[a, b)`.
+    fn select(&self, a: Micros, b: Micros) {
+        let d = self.layout().duration().max(1) as f64;
+        self.ui.set_sel_start((a as f64 / d) as f32);
+        self.ui.set_sel_end((b as f64 / d) as f32);
+        self.show_selection();
+    }
+
+    /// Shows how long the selection is, and the speed of the clip it is.
+    fn show_selection(&self) {
+        self.ui.set_kept_label(self.kept_label().into());
+        let clip = selected_clip(&self.layout(), self.selection());
+        let project = self.project.borrow();
+        self.ui.set_speed_clip(clip.map_or(-1, |i| i as i32));
+        let speed = clip.map_or(1.0, |i| project.edit.clip_speed(i).value());
+        self.ui.set_clip_speed(speed as f32);
+        let whole = project.speed();
+        self.ui.set_clip_speed_label(
+            if clip.is_some() && speed != 1.0 && (whole - 1.0).abs() > 1e-6 {
+                format!(
+                    "Plays at {} with the whole video's",
+                    speed_name(speed * whole)
+                )
+            } else {
+                String::new()
+            }
+            .into(),
+        );
+    }
+
+    /// Plays the selected clip at `speed`, as one step to undo. It stays
+    /// selected.
+    fn set_clip_speed(&self, speed: Speed) {
+        let Some(index) = selected_clip(&self.layout(), self.selection()) else {
+            return;
+        };
+        self.apply(|edit| {
+            edit.set_clip_speed(index, speed);
+        });
+        if let Some((a, b)) = self.layout().clip_span(index) {
+            self.select(a, b);
+        }
     }
 
     /// The source time that plays at timeline position `f` (0..1), or
@@ -1274,14 +1316,8 @@ impl EditorWindow {
     fn stepped(&self, frames: i32) -> Micros {
         let pos = self.player.borrow().position();
         let to = self.frames_from(pos, frames);
-        let edit = self.project.borrow().edit.clone();
-        let clip = edit.clip_at(pos);
-        if clip.is_some() && edit.clip_at(to) == clip {
-            return to;
-        }
-        let out = edit.kept_before(pos) as i64 + to as i64 - pos as i64;
-        let out = out.clamp(0, edit.duration().saturating_sub(1) as i64) as Micros;
-        edit.to_source(out).unwrap_or(to)
+        let edit = &self.project.borrow().edit;
+        edit.step_from(pos, to as i64 - pos as i64)
     }
 
     /// Splits the clip under the playhead there, at the nearest frame.
@@ -1674,10 +1710,7 @@ impl EditorWindow {
             }
         };
         if let Some((a, b)) = self.layout().clip_span(index) {
-            let d = self.duration() as f64;
-            self.ui.set_sel_start((a as f64 / d) as f32);
-            self.ui.set_sel_end((b as f64 / d) as f32);
-            self.ui.set_kept_label(self.kept_label().into());
+            self.select(a, b);
         }
         self.control().seek(start);
     }
@@ -1934,13 +1967,18 @@ impl EditorWindow {
         self.show_voiceovers();
         self.show_voice_bars();
         let project = self.project.borrow();
-        let d = project.duration_us.max(1) as f64;
         let edit = &project.edit;
         // The timeline shows the whole recording, clip after clip, each
         // with what was removed next to it.
         let layout = Layout::new(edit, project.duration_us);
+        let d = layout.duration().max(1) as f64;
         let pos = |t: Micros| (layout.display(t) as f64 / d) as f32;
         let frac = |t: Micros| (t as f64 / d) as f32;
+        // The recording's pictures and sound wave are drawn as wide as all
+        // of it would be at a clip's speed, for the clip to show its part.
+        let recorded = project.duration_us.max(1) as f64;
+        let of_recording = |t: Micros| (t as f64 / recorded) as f32;
+        let width_at = |speed: Speed| (recorded / speed.value() / d) as f32;
         let clips: Vec<Clip> = (0..edit.ranges().len())
             .filter_map(|i| {
                 let (a, b) = layout.clip_span(i)?;
@@ -1950,7 +1988,12 @@ impl EditorWindow {
                     end: frac(b),
                     block_start: frac(ba),
                     block_end: frac(bb),
-                    src_start: frac(edit.ranges()[i].0),
+                    src_start: of_recording(edit.ranges()[i].0),
+                    content_width: width_at(edit.clip_speed(i)),
+                    speed: match edit.clip_speed(i) {
+                        Speed::NORMAL => "".into(),
+                        speed => speed_name(speed.value()).into(),
+                    },
                     // As long as it lasts in the video, after speed.
                     label: util::clock_tenths(((b - a) as f64 / project.speed()).round() as Micros)
                         .into(),
@@ -1963,11 +2006,12 @@ impl EditorWindow {
             .iter()
             .filter(|s| !s.kept)
             .map(|s| {
-                let len = (s.range.len() as f64 / project.speed()).round() as Micros;
+                let len = (s.width() as f64 / project.speed()).round() as Micros;
                 Gone {
                     start: frac(s.at),
-                    end: frac(s.at + s.range.len()),
-                    src_start: frac(s.range.0),
+                    end: frac(s.end()),
+                    src_start: of_recording(s.range.0),
+                    content_width: width_at(s.speed),
                     clip: s.clip as i32,
                     label: format!("{} deleted", util::clock_tenths(len)).into(),
                 }
@@ -2040,8 +2084,8 @@ impl EditorWindow {
                 if e > s {
                     bands.push(BlurBand {
                         blur: i as i32,
-                        start: frac(seg.at + s - r.0),
-                        end: frac(seg.at + e - r.0),
+                        start: frac(seg.display(s)),
+                        end: frac(seg.display(e)),
                     });
                 }
             }
@@ -2085,12 +2129,12 @@ impl EditorWindow {
             .into(),
         );
         drop(project);
-        self.ui.set_kept_label(self.kept_label().into());
+        self.show_selection();
     }
 
     fn kept_label(&self) -> String {
         let p = self.project.borrow();
-        let kept = p.edit.duration();
+        let kept = p.edit.kept();
         let mut label = if kept == p.duration_us {
             format!("Full recording, {}", util::clock(kept))
         } else {
@@ -2105,8 +2149,11 @@ impl EditorWindow {
             label.push_str(&format!(" in {clips} clips"));
         }
         if self.selection().is_some() {
-            let kept: Micros = self.selection_pieces().iter().map(|p| p.len()).sum();
-            label.push_str(&format!(" · Selected {}", util::clock_tenths(kept)));
+            // As long as it plays, as the clips' own labels say.
+            let pieces = self.selection_pieces();
+            let plays: Micros = pieces.iter().map(|&r| p.edit.played(r)).sum();
+            let plays = (plays as f64 / p.speed()).round() as Micros;
+            label.push_str(&format!(" · Selected {}", util::clock_tenths(plays)));
         }
         label
     }
@@ -2386,13 +2433,14 @@ impl EditorWindow {
             ),
             Ok(pauses) => {
                 let mut edit = self.project.borrow().edit.clone();
+                // How long they play, at their clips' speeds.
+                let total: Micros = pauses.iter().map(|&p| edit.played(p)).sum();
                 for p in &pauses {
                     edit.cut(p.0, p.1);
                 }
                 if !self.apply(|e| *e = edit) {
                     "Nothing happens in what's kept, so nothing was removed.".into()
                 } else {
-                    let total: Micros = pauses.iter().map(|p| p.len()).sum();
                     format!(
                         "Removed {} pause{}, {} in all. ⌘Z undoes it.",
                         pauses.len(),
@@ -2479,7 +2527,8 @@ impl EditorWindow {
     /// The timeline's lane of voiceovers.
     fn show_voice_bars(&self) {
         let p = self.project.borrow();
-        let frac = |t: Micros| (t as f64 / p.duration_us.max(1) as f64) as f32;
+        let d = Layout::new(&p.edit, p.duration_us).duration().max(1);
+        let frac = |t: Micros| (t as f64 / d as f64) as f32;
         let bars = voice_bars(&p);
         let rows = bars.iter().map(|b| b.row + 1).max().unwrap_or(1);
         let bars: Vec<crate::VoiceBar> = bars
@@ -2510,13 +2559,13 @@ impl EditorWindow {
     fn show_voiceovers(&self) {
         let rows: Vec<crate::VoiceoverRow> = {
             let p = self.project.borrow();
+            let layout = Layout::new(&p.edit, p.duration_us);
             p.voiceovers
                 .iter()
                 .map(|v| crate::VoiceoverRow {
                     label: voiceover_label(&p, v).into(),
                     pos: voiceover_plays(&p, v).map_or(-1.0, |(source, ..)| {
-                        Layout::new(&p.edit, p.duration_us).display(source) as f32
-                            / p.duration_us.max(1) as f32
+                        (layout.display(source) as f64 / layout.duration().max(1) as f64) as f32
                     }),
                     sound: v.clip_sound as f32,
                 })
@@ -2560,7 +2609,7 @@ impl EditorWindow {
         if let Some((a, b)) = self.selection() {
             let pieces = self.layout().kept_pieces(a, b);
             if let Some(first) = pieces.first() {
-                let len: Micros = pieces.iter().map(|r| r.len()).sum();
+                let len: Micros = pieces.iter().map(|&r| p.edit.played(r)).sum();
                 let end = p.output_time(first.0) + (len as f64 / p.speed()) as Micros;
                 return Some((
                     first.0,
@@ -3013,7 +3062,10 @@ fn voiceover_over(
                 start_us: r.0,
                 end_us: r.1,
                 file_us,
-                speed: visor_core::Speed::NORMAL,
+                // How fast it went by then, so it plays as it was said.
+                speed: edit
+                    .clip_at(r.0)
+                    .map_or(Speed::NORMAL, |i| edit.clip_speed(i)),
             })
             .collect(),
         voice,
@@ -3093,7 +3145,8 @@ fn insert_place(edit: &EditList, pos: Micros, fps: f64) -> Option<Micros> {
     let next = edit.ranges().get(i + 1).map(|r| r.0);
     let half = (500_000.0 / fps) as Micros;
     let end = if next.is_none() {
-        half.max(AT_END)
+        // Of the recording, as far as that is at the clip's speed.
+        half.max(edit.clip_speed(i).source(AT_END))
     } else {
         half
     };
@@ -3157,7 +3210,7 @@ fn voice_bars(project: &Project) -> Vec<VoiceBar> {
             }
             stretches.extend(last);
             for (a, b) in stretches {
-                let shown = |t: Micros| seg.at + (t - seg.range.0);
+                let shown = |t: Micros| seg.display(t);
                 let (start, end) = (shown(a), shown(b));
                 // The first row free of earlier voiceovers there.
                 let taken = |row: usize| {
@@ -3276,17 +3329,16 @@ fn blur_label(project: &Project, blur: &Blur) -> String {
     // The stretches of the video it plays in, after moves, cuts and speed;
     // parts of it that play one after the other are one.
     let mut parts: Vec<(Micros, Micros)> = Vec::new();
-    let mut at = 0;
-    for r in project.edit.ranges() {
+    for (i, r) in project.edit.ranges().iter().enumerate() {
         let (s, e) = (blur.start_us.max(r.0), blur.end_us.min(r.1));
         if e > s {
-            let part = (at + s - r.0, at + e - r.0);
+            let plays = |t: Micros| project.edit.output_in_clip(i, t).unwrap_or(0);
+            let part = (plays(s), plays(e));
             match parts.last_mut() {
                 Some(last) if last.1 == part.0 => last.1 = part.1,
                 _ => parts.push(part),
             }
         }
-        at += r.len();
     }
     let Some(&(start, end)) = parts.first() else {
         return "Deleted from the video".to_string();
@@ -3329,11 +3381,26 @@ fn snap_to_clip_edge(layout: &Layout, t: Micros, tolerance: Micros) -> Micros {
     layout
         .segments()
         .iter()
-        .flat_map(|s| [s.at, s.at + s.range.len()])
+        .flat_map(|s| [s.at, s.end()])
         .chain([0])
         .min_by_key(|e| e.abs_diff(t))
         .filter(|e| e.abs_diff(t) <= tolerance)
         .unwrap_or(t)
+}
+
+/// The clip that `selection` (in timeline time) is all of, and nothing else.
+fn selected_clip(layout: &Layout, selection: Option<(Micros, Micros)>) -> Option<usize> {
+    let selection = selection?;
+    let clip = layout
+        .segments()
+        .iter()
+        .find(|s| s.kept && (s.at, s.end()) == selection)?;
+    Some(clip.clip)
+}
+
+/// "2×", "1.25×".
+fn speed_name(speed: f64) -> String {
+    format!("{}×", (speed * 100.0).round() / 100.0)
 }
 
 /// The source time clip `index`'s start (or `end`) goes to when dragged to
@@ -3349,7 +3416,8 @@ fn clip_edge_source(
     let r = *edit.ranges().get(index)?;
     let (a, b) = layout.clip_span(index)?;
     let (edge, shown) = if end { (r.1, b) } else { (r.0, a) };
-    Some((edge as i64 + at - shown as i64).max(0) as Micros)
+    let moved = (at - shown as i64) as f64 * edit.clip_speed(index).value();
+    Some((edge as i64 + moved.round() as i64).max(0) as Micros)
 }
 
 /// `blur` as one blur for each of `pieces`, the same area in each.
@@ -3781,12 +3849,14 @@ mod tests {
                 visor_core::VoicePiece {
                     start_us: 3_000_000,
                     end_us: 5_000_000,
-                    file_us: 0
+                    file_us: 0,
+                    speed: Speed::NORMAL
                 },
                 visor_core::VoicePiece {
                     start_us: 8_000_000,
                     end_us: 10_000_000,
-                    file_us: 2_000_000
+                    file_us: 2_000_000,
+                    speed: Speed::NORMAL
                 },
             ]
         );
@@ -4000,5 +4070,106 @@ mod tests {
             assert_eq!(unique_path(&dir, "y", "mp4"), dir.join("y 2.mp4"));
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 100 s: 0–20, 20–80 at 2×, 80–100.
+    fn sped_up() -> Project {
+        let mut p = Project::new("Demo", "", 100 * S);
+        p.edit.split(20 * S);
+        p.edit.split(80 * S);
+        p.edit.set_clip_speed(1, Speed::nearest(2.0));
+        p
+    }
+    const S: Micros = 1_000_000;
+
+    #[test]
+    fn a_clip_is_selected_when_all_of_it_is() {
+        let p = sped_up();
+        let l = Layout::new(&p.edit, p.duration_us);
+        // As its span comes back from the UI: snapped to its edges.
+        assert_eq!(selected_clip(&l, Some((20 * S, 50 * S))), Some(1));
+        assert_eq!(selected_clip(&l, Some((0, 20 * S))), Some(0));
+        assert_eq!(selected_clip(&l, Some((20 * S, 49 * S))), None);
+        assert_eq!(selected_clip(&l, Some((0, 50 * S))), None);
+        assert_eq!(selected_clip(&l, None), None);
+        assert_eq!(speed_name(2.0), "2×");
+        assert_eq!(speed_name(1.25), "1.25×");
+        assert_eq!(speed_name(1.35), "1.35×");
+    }
+
+    #[test]
+    fn what_is_on_a_sped_up_clip_is_where_it_plays() {
+        let mut p = sped_up();
+        // Recorded over 10 s of the first clip and 20 s of the second.
+        p.voiceovers = vec![voiceover(
+            &[(10 * S, 20 * S), (20 * S, 40 * S)],
+            true,
+            false,
+        )];
+        assert_eq!(shown(&p), [(0, 0, 10 * S, 20 * S), (0, 1, 20 * S, 30 * S)]);
+        assert_eq!(voiceover_label(&p, &p.voiceovers[0]), "0:10–0:30 · Voice");
+        let blur = Blur {
+            start_us: 10 * S,
+            end_us: 90 * S,
+            x: 0.0,
+            y: 0.0,
+            width: 0.5,
+            height: 0.5,
+        };
+        assert_eq!(blur_label(&p, &blur), "0:10.0 – 1:00.0");
+        // Its end dragged 5 s to the left shows 10 s less of it.
+        let l = Layout::new(&p.edit, p.duration_us);
+        let end = |at: i64| clip_edge_source(&p.edit, &l, 1, true, at * S as i64);
+        assert_eq!(end(45), Some(70 * S));
+        assert_eq!(end(52), Some(84 * S));
+        assert_eq!(snap_to_clip_edge(&l, 50 * S + 4, 1_000), 50 * S);
+    }
+
+    #[test]
+    fn a_voiceover_over_a_sped_up_clip_knows_its_speed() {
+        let p = sped_up();
+        // 10 s of voice from 15 s: 5 s of the first clip, 10 s of the next.
+        let v = voiceover_over(&p.edit, 15 * S, 10 * S, Some("voice-1.m4a".into()), None);
+        let pieces: Vec<_> = v
+            .pieces
+            .iter()
+            .map(|x| (x.start_us / S, x.end_us / S, x.file_us / S, x.speed.value()))
+            .collect();
+        assert_eq!(pieces, [(15, 20, 0, 1.0), (20, 30, 5, 2.0)]);
+        // As long as it plays, not as was recorded.
+        assert_eq!(from_playhead(&p.edit, 20 * S), Some((20 * S, 50 * S)));
+    }
+
+    #[test]
+    fn the_end_of_a_sped_up_video_is_as_near_as_it_plays() {
+        // 80 ms before the end of a clip at 2× plays for 40 ms: the end.
+        let mut edit = EditList::full(10 * S);
+        assert_eq!(insert_place(&edit, 10 * S - 80_000, 30.0), Some(9_933_333));
+        edit.set_clip_speed(0, Speed::nearest(2.0));
+        assert_eq!(insert_place(&edit, 10 * S - 80_000, 30.0), None);
+    }
+
+    #[test]
+    fn an_added_recordings_clips_keep_their_speeds_in_every_step() {
+        let p = sped_up();
+        let mut other = Project::new("Other", "", 10 * S);
+        other.edit.set_clip_speed(0, Speed::nearest(0.5));
+        let part = other.take_addition(0);
+        let mut steps = [
+            Step::Edit(p.edit.clone()),
+            Step::Edit(EditList::full(100 * S)),
+        ];
+        let before = add_to_steps(&mut steps, 100 * S, &part, Some(50 * S));
+        let speeds = |step: &Step| match step {
+            Step::Edit(e) => (0..e.ranges().len())
+                .map(|i| e.clip_speed(i).value())
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        assert_eq!(speeds(&steps[0]), [1.0, 2.0, 0.5, 2.0, 1.0]);
+        assert_eq!(speeds(&steps[1]), [1.0, 0.5, 1.0]);
+        strip_from_steps(&mut steps, 100 * S, before);
+        assert_eq!(speeds(&steps[0]), [1.0, 2.0, 1.0]);
+        assert!(matches!(&steps[0], Step::Edit(e) if *e == p.edit));
     }
 }
