@@ -74,6 +74,14 @@ keyboard only if Visor is already the active app
 of another app (opening the panel to start does activate Visor). Its "esc to
 cancel" hint (`can-cancel`) shows only when it took the keyboard: Slint's
 `has-focus` is true for a window that never became active, so it can't say.
+With it, red corner marks close in, second by second, on what will be recorded
+(`show_marks`, `CaptureMarks`): a display, an area, or a window where it was
+when last listed (`WindowInfo::frame`). An app has no one place, so none are
+shown for it. `app/marks.rs` works out where they go. They are an overlay of
+their own, just big enough for the marks to travel in, that clicks pass
+through; it's shown before the countdown, which has to be on top and keep the
+keyboard. Both are gone before the first frame is kept, and are left out of
+capture besides. Not on Linux, where Visor's windows can't be.
 While a cancelled take is being put back (`more_cancelled`), its recording
 can't be opened, recorded more onto, or edited by agents.
 
@@ -216,5 +224,6 @@ exported), `tests/stills.rs` (images fitted, turned, silent, refused, exported),
 `visor-recorder` (recording more with a fake screen, at the end and inside a
 clip; discard keeps the original; a still screen), `visor-media`
 `tests/writer.rs` (times after a flush), `visor` `agent.rs` (`saved_choices`) and
-`editor.rs` (`add_take_to_steps`, `add_to_steps`), `cli.rs` (`visor add`). The
+`editor.rs` (`add_take_to_steps`, `add_to_steps`), `cli.rs` (`visor add`),
+`app/marks.rs` (where the countdown's marks go). The
 hide / countdown / come back flow is checked live.

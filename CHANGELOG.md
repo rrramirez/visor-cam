@@ -6,7 +6,12 @@ is also what the update window shows.
 
 ## Unreleased
 
+### Improved
+- **A new look:** Visor is slate with off-white buttons now, and matches its new site. Red is for recording, amber for what's chosen, and red corner marks frame the video in the editor. The countdown shows what will be recorded: marks close in on the screen, window or area as it counts down (they're never in the video).
+
 ### Fixed
+- **Area** recorded a little above what you drew on a screen with the menu bar, and couldn't reach the bottom of it.
+- Dark colors looked slightly green in the editor. They now show as they were recorded.
 - **macOS 14 and 15:** the video libraries inside Visor were built for the newest macOS, with no promise that they'd run on older ones. They're now built for macOS 14, the oldest Visor supports.
 
 ## 0.10.0-rc.2

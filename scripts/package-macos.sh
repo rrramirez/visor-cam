@@ -75,6 +75,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Framewor
 cp "$CARGO_TARGET_DIR/release/visor" "$app/Contents/MacOS/visor"
 sed -e "s/@VERSION@/$version/g" -e "s/@BUILD_VERSION@/$build_version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
 cp LICENSE "$app/Contents/Resources/LICENSE" 2>/dev/null || true
+# The fonts built into Visor ask for their license to come along.
+cp crates/visor/ui/fonts/*-OFL.txt "$app/Contents/Resources/"
 
 echo "==> Rendering icon"
 iconset="$(mktemp -d)/Visor.iconset"

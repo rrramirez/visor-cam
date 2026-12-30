@@ -1,6 +1,6 @@
-import { ComboBox, Switch } from "std-widgets.slint";
+import { ComboBox } from "std-widgets.slint";
 import { Theme, Glyph, Icons } from "theme.slint";
-import { IconButton, PillButton, Segmented, LevelMeter, SectionLabel, Card } from "widgets.slint";
+import { IconButton, PillButton, Segmented, LevelMeter, Switch, SectionLabel, Card } from "widgets.slint";
 
 component Row inherits HorizontalLayout {
     in property <string> icon;
@@ -20,6 +20,7 @@ export component RecorderPanel inherits Window {
     height: 560px;
     background: Theme.bg;
     default-font-size: Theme.font;
+    default-font-family: "Geist";
 
     // 0 screen, 1 window, 2 app, 3 area
     in-out property <int> mode;
@@ -98,9 +99,9 @@ export component RecorderPanel inherits Window {
 
         if !root.screen-permission: Rectangle {
             border-radius: Theme.radius;
-            background: #f6b74a22;
+            background: Theme.warning.with-alpha(0.13);
             border-width: 1px;
-            border-color: #f6b74a66;
+            border-color: Theme.warning.with-alpha(0.4);
             HorizontalLayout {
                 padding: 10px;
                 spacing: 10px;

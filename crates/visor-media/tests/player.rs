@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use visor_core::TrackKind;
+use visor_media::VideoWriter;
 use visor_media::player::{Player, PreviewFrame};
 
 /// Expected RGB grey for a video-range luma value.
@@ -234,5 +235,27 @@ fn plays_on_across_clips_of_different_speeds() {
     std::thread::sleep(Duration::from_millis(400));
     let on = player.position() - at;
     assert!((500_000..1_100_000).contains(&on), "{on} on at 2x");
+    common::cleanup(&dir);
+}
+
+/// The dark blue-grey #151b20 came out greenish, as #0b1b1a.
+#[test]
+fn a_shrunk_preview_doesnt_turn_dark_colors_green() {
+    let (dir, project) = checkerboard_project("player_dark", 640, 360, 1);
+    let mut dark = nv12(640, 360, 38, 131);
+    dark.planes[1].data = [131, 125].repeat(640 * 360 / 4).into();
+    let mut writer = VideoWriter::create(&dir.join("screen.mp4"), 640, 360, FPS as u32).unwrap();
+    for i in 0..FPS {
+        writer.write(&dark, i * FRAME_US, false).unwrap();
+    }
+    writer.finish(FPS * FRAME_US).unwrap();
+
+    let mut player = Player::open(&dir, &project, (320, 180), 120).unwrap();
+    let f = wait_frame(&mut player);
+    let i = ((f.height / 2 * f.width + f.width / 2) * 4) as usize;
+    let shown = &f.rgba[i..i + 3];
+    // How far green is above the other two: 1 as recorded.
+    let green = |c: &[u8]| 2 * i32::from(c[1]) - i32::from(c[0]) - i32::from(c[2]);
+    assert!(green(shown) <= 4, "{shown:02x?}");
     common::cleanup(&dir);
 }

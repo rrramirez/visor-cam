@@ -2210,6 +2210,7 @@ mod tests {
                 title: "Notes".into(),
                 app: "Notes".into(),
                 pid: 5,
+                frame: None,
             }],
             apps: vec![AppInfo {
                 pid: 5,

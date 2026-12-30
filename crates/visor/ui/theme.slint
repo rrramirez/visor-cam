@@ -1,25 +1,41 @@
-// Visor's look: a dark, quiet chrome with one red accent for recording.
+// Visor's look, shared with its site: storm-dark slate, off-white buttons, red
+// for recording and amber for what's chosen. The numbers are set in B612, a
+// typeface made for cockpit displays.
+
+import "fonts/Geist.ttf";
+import "fonts/B612-Regular.ttf";
 
 export global Theme {
-    out property <color> bg: #141518;
-    out property <color> surface: #1d1f23;
-    out property <color> surface-2: #272a30;
-    out property <color> surface-3: #32363d;
-    out property <color> border: #353940;
-    // A toolbar beside a panel, and the tool in use on it.
-    out property <color> toolbar: #31353d;
-    out property <color> toolbar-chosen: #4a505b;
-    out property <color> toolbar-border: #454b55;
-    out property <color> toolbar-text: #c3c8d1;
-    out property <color> text: #eceef2;
-    out property <color> muted: #9aa0ab;
-    out property <color> faint: #6b717c;
-    out property <color> record: #ff4d5e;
-    out property <color> record-dark: #d93a4a;
-    out property <color> accent: #5b9cff;
-    out property <color> warning: #f6b74a;
-    out property <color> success: #3ccf7f;
-    out property <color> voice: #9b7bff;
+    out property <string> readout: "B612";
+    out property <color> bg: #1b2127;
+    out property <color> surface: #232b32;
+    out property <color> surface-2: #2e3840;
+    out property <color> surface-3: #3c4852;
+    out property <color> border: #3a4650;
+    out property <color> toolbar: #232b32;
+    out property <color> toolbar-border: #323d46;
+    out property <color> toolbar-text: #c3cbd0;
+    out property <color> text: #f6f5f1;
+    out property <color> muted: #b1bbc2;
+    out property <color> faint: #84909a;
+    out property <color> record: #ff6a55;
+    out property <color> record-dark: #dd5442;
+    // On top of `record`.
+    out property <color> on-record: #1a0503;
+    out property <color> accent: #ffc078;
+    out property <color> warning: #ff9d6b;
+    out property <color> success: #7fd1a3;
+    out property <color> voice: #b3a2f2;
+    out property <color> blurs: #9cc6de;
+    // Behind the video.
+    out property <color> stage: #151a1f;
+    // The main button of each window.
+    out property <color> primary: #f1efea;
+    out property <color> primary-dark: #d8d5cd;
+    out property <color> on-primary: #12171b;
+    out property <color> overlay: #1b2127f2;
+    out property <color> tooltip: #0e1216f0;
+    out property <color> wave: #8fa3b2;
     out property <length> radius: 10px;
     out property <length> radius-small: 6px;
     out property <length> font-small: 11px;

@@ -20,7 +20,16 @@ there; what shows a tab to go with something else isn't (**M** shows *Markers*, 
 voiceover's bar *Voice*). Changing tabs keeps a line being corrected and lets go of selected ones,
 or **⌫** would cut lines that aren't in sight. The panel's edge drags (`editor_panel_width`). A new
 tool goes at the end of `tools`, or saved choices point at the wrong one. The rail has colors of its
-own (`Theme.toolbar`), lighter than the panel's, to stand out from it.
+own (`Theme.toolbar`), and an amber tick by the open tool.
+
+**Look.** Every window takes its colors from `Theme` (`theme.slint`), which match the site's; add a
+color there rather than in a window. Red (`record`) is for recording and the corner marks, amber
+(`accent`) for what's chosen or picked, off-white (`primary`) for a window's main button, light blue
+(`blurs`) for blurs. A `primary` `PillButton` turns red by itself with the record icon. Times and other numbers that change
+are in B612 (`Theme.readout`), everything else in Geist, both built in from `ui/fonts`; a new window
+has to set `default-font-family`. `Switch`, `Slider` and `ProgressBar` are Visor's own
+(`widgets.slint`), as the Fluent ones take their color from the system's accent. A new window with a
+title bar calls `platform::blend_title_bar` with the color at its top, or the bar stays gray.
 
 **Top bar.** The name (click it to rename; Esc gives the old one back), undo and redo, and *Export…*,
 which gives way to the progress while exporting. What came of an export, or why something couldn't

@@ -1,6 +1,6 @@
-import { ComboBox, Switch, Slider, ProgressIndicator, ScrollView, ListView, LineEdit } from "std-widgets.slint";
+import { ComboBox, ScrollView, ListView, LineEdit } from "std-widgets.slint";
 import { Theme, Glyph, Icons } from "theme.slint";
-import { IconButton, PillButton, SectionLabel, Card, LevelMeter } from "widgets.slint";
+import { CornerMarks, IconButton, PillButton, ProgressBar, SectionLabel, Slider, Switch, Card, LevelMeter } from "widgets.slint";
 
 // The timeline shows the whole recording, clip by clip in the order they
 // play, each with what was deleted next to it, dimmed. Positions on it are
@@ -302,6 +302,7 @@ export component Editor inherits Window {
     min-height: 620px;
     background: Theme.bg;
     default-font-size: Theme.font;
+    default-font-family: "Geist";
 
     in-out property <string> project-title;
     in property <image> screen;
@@ -1055,7 +1056,7 @@ export component Editor inherits Window {
                             font-size: Theme.font-small;
                             overflow: elide;
                         }
-                        if root.exporting: ProgressIndicator { progress: root.export-progress; }
+                        if root.exporting: ProgressBar { progress: root.export-progress; }
                     }
                     if root.exporting: VerticalLayout {
                         horizontal-stretch: 0;
@@ -1116,7 +1117,7 @@ export component Editor inherits Window {
             preview-area := Rectangle {
                 horizontal-stretch: 1;
                 min-width: 380px;
-                background: #0d0e10;
+                background: Theme.stage;
                 property <length> avail-w: self.width - 48px;
                 property <length> avail-h: self.height - 48px;
                 property <length> frame-w: min(avail-w, avail-h * root.screen-aspect);
@@ -1130,6 +1131,12 @@ export component Editor inherits Window {
                     background: black;
                     drop-shadow-blur: 24px;
                     drop-shadow-color: #00000080;
+                    CornerMarks {
+                        x: -9px;
+                        y: -9px;
+                        width: parent.width + 18px;
+                        height: parent.height + 18px;
+                    }
                     Image {
                         width: parent.width;
                         height: parent.height;
@@ -1552,6 +1559,7 @@ export component Editor inherits Window {
                                         background: time-touch.has-hover ? Theme.surface-2 : transparent;
                                         time := Text {
                                             text: m.time;
+                                            font-family: Theme.readout;
                                             color: Theme.muted;
                                             font-size: Theme.font-small;
                                         }
@@ -1615,6 +1623,7 @@ export component Editor inherits Window {
                                         Text {
                                             x: 8px;
                                             text: b.time;
+                                            font-family: Theme.readout;
                                             color: Theme.text;
                                             font-size: Theme.font-small;
                                             vertical-alignment: center;
@@ -1751,7 +1760,7 @@ export component Editor inherits Window {
                                 }
                                 if root.tr-stage >= 2: VerticalLayout {
                                     spacing: 6px;
-                                    ProgressIndicator { progress: root.tr-progress; }
+                                    ProgressBar { progress: root.tr-progress; }
                                     HorizontalLayout {
                                         Text {
                                             text: (root.tr-stage == 2 ? "Downloading… " : "Transcribing… ") + round(root.tr-progress * 100) + "%";
@@ -1797,6 +1806,7 @@ export component Editor inherits Window {
                                                 x: 6px;
                                                 y: 5px;
                                                 text: l.time;
+                                                font-family: Theme.readout;
                                                 color: l.voice ? Theme.voice.brighter(30%) : Theme.muted;
                                                 font-size: Theme.font-small;
                                             }
@@ -1959,16 +1969,22 @@ export component Editor inherits Window {
                             visible: root.has-tool(i);
                             height: self.visible ? 48px : 0px;
                             border-radius: Theme.radius-small;
-                            background: root.shown-tool == i ? Theme.toolbar-chosen
-                                : tool-touch.has-hover ? Theme.toolbar-border : transparent;
+                            background: root.shown-tool != i && tool-touch.has-hover ? Theme.toolbar-border : transparent;
                             accessible-role: tab;
                             accessible-label: t.label;
                             accessible-item-selected: root.shown-tool == i;
                             accessible-action-default => { root.choose-tool(i); }
+                            // An amber tick on the rail's edge by the open one.
+                            if root.shown-tool == i: Rectangle {
+                                x: parent.width + 1px;
+                                width: 3px;
+                                height: 30px;
+                                background: Theme.accent;
+                            }
                             Glyph {
                                 y: 8px;
                                 icon: t.icon;
-                                color: root.shown-tool == i ? Theme.text : Theme.toolbar-text;
+                                color: root.shown-tool == i ? Theme.accent : Theme.toolbar-text;
                                 width: 18px;
                                 height: 18px;
                             }
@@ -2008,7 +2024,8 @@ export component Editor inherits Window {
                 Text {
                     text: root.time-label;
                     color: Theme.text;
-                    font-family: "Menlo";
+                    font-family: Theme.readout;
+                    font-size: 14px;
                     vertical-alignment: center;
                 }
                 Rectangle { horizontal-stretch: 1; }
@@ -2067,7 +2084,8 @@ export component Editor inherits Window {
                         x: 3px;
                         y: 1px;
                         text: t.label;
-                        color: Theme.faint;
+                        color: Theme.muted;
+                        font-family: Theme.readout;
                         font-size: 9px;
                     }
                 }
@@ -2145,6 +2163,7 @@ export component Editor inherits Window {
                         clip-speed-text := Text {
                             x: 6px;
                             text: c.speed;
+                            font-family: Theme.readout;
                             color: Theme.text;
                             font-size: 10px;
                             font-weight: 600;
@@ -2155,6 +2174,7 @@ export component Editor inherits Window {
                             property <length> after: c.speed != "" ? clip-speed-text.preferred-width + 6px : 0px;
                             x: 6px + self.after;
                             text: c.label;
+                            font-family: Theme.readout;
                             color: Theme.muted;
                             font-size: 10px;
                             vertical-alignment: center;
@@ -2188,7 +2208,7 @@ export component Editor inherits Window {
                         // Stretched to the clip, not kept in proportion.
                         fit: fill;
                         commands: root.wave-path;
-                        fill: #5b9cff66;
+                        fill: Theme.wave.with-alpha(0.75);
                         stroke: transparent;
                     }
                     clip-touch := TouchArea {
@@ -2281,7 +2301,7 @@ export component Editor inherits Window {
                         width: gone.card-w;
                         height: 52px;
                         border-radius: 6px;
-                        background: #141518f2;
+                        background: Theme.bg.with-alpha(0.95);
                         card-touch := TouchArea {
                             mouse-cursor: pointer;
                             clicked => {
@@ -2321,7 +2341,7 @@ export component Editor inherits Window {
                     y: track.ruler + track.clips - 5px - mod(b.blur, 3) * 7px;
                     width: max(2px, (b.end - b.start) * track.width);
                     height: 5px;
-                    background: self.picked ? Theme.warning : Theme.warning.transparentize(50%);
+                    background: self.picked ? Theme.blurs : Theme.blurs.transparentize(50%);
                 }
 
                 // The voiceovers' lane.
@@ -2399,7 +2419,7 @@ export component Editor inherits Window {
                     x: root.sel-start * track.width;
                     width: (root.sel-end - root.sel-start) * track.width;
                     height: track.height;
-                    background: #5b9cff33;
+                    background: Theme.accent.with-alpha(0.2);
                     border-width: 2px;
                     border-color: Theme.accent;
                 }
@@ -2477,7 +2497,7 @@ export component Editor inherits Window {
                     width: drag-text.preferred-width + 14px;
                     height: 20px;
                     border-radius: 4px;
-                    background: #141518f2;
+                    background: Theme.bg.with-alpha(0.95);
                     drag-text := Text {
                         text: root.drag-label;
                         color: Theme.text;
@@ -2495,7 +2515,7 @@ export component Editor inherits Window {
                     pos: root.drag-blur-edge == 0 ? root.drag-blur-pos : b.start;
                     track-width: track.width;
                     inside: true;
-                    line: Theme.warning;
+                    line: Theme.blurs;
                     active: root.blur-edge == 0;
                     grab => { root.grab-blur-edge(0, b.start); }
                     // Not held to the other edge on the timeline: moved clips
@@ -2513,7 +2533,7 @@ export component Editor inherits Window {
                     pos: root.drag-blur-edge == 1 ? root.drag-blur-pos : b.end;
                     track-width: track.width;
                     inside: true;
-                    line: Theme.warning;
+                    line: Theme.blurs;
                     active: root.blur-edge == 1;
                     grab => { root.grab-blur-edge(1, b.end); }
                     drag(f) => { root.drag-blur(max(0, min(1, f))); }
@@ -2527,7 +2547,7 @@ export component Editor inherits Window {
                     x: m.pos * track.width - 1px;
                     width: 2px;
                     height: track.height;
-                    background: Theme.accent.transparentize(40%);
+                    background: Theme.text.transparentize(40%);
                 }
                 for m in root.markers: Rectangle {
                     visible: m.pos >= 0;
@@ -2535,7 +2555,7 @@ export component Editor inherits Window {
                     y: 0;
                     width: 12px;
                     height: 12px;
-                    background: Theme.accent;
+                    background: Theme.text;
                     flag := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
@@ -2551,7 +2571,7 @@ export component Editor inherits Window {
                         width: self.w;
                         height: 20px;
                         border-radius: 4px;
-                        background: #141518f2;
+                        background: Theme.bg.with-alpha(0.95);
                         note := Text {
                             text: m.label;
                             color: Theme.text;
@@ -2576,13 +2596,13 @@ export component Editor inherits Window {
                     x: root.position * track.width - 1px;
                     width: 2px;
                     height: track.height;
-                    background: white;
+                    background: Theme.accent;
                     Rectangle {
                         y: 0;
                         width: 10px;
                         height: 10px;
-                        border-radius: 5px;
-                        background: white;
+                        border-radius: 1px;
+                        background: Theme.accent;
                     }
                 }
             }
@@ -2885,7 +2905,7 @@ export component Editor inherits Window {
                     color: Theme.warning;
                     wrap: word-wrap;
                 }
-                if root.tr-stage == 2: ProgressIndicator { progress: root.tr-progress; }
+                if root.tr-stage == 2: ProgressBar { progress: root.tr-progress; }
                 if root.tr-stage == 2: Text {
                     text: root.tr-downloaded;
                     color: Theme.muted;

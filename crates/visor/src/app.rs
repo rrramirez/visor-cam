@@ -29,11 +29,13 @@ use crate::shortcuts::{self, Shortcut, Shortcuts};
 use crate::tray::{Action, Tray};
 use crate::util;
 use crate::{
-    AreaSelector, CameraBubble, ControlBar, Countdown, Preferences, RecorderPanel, ScreenHighlight,
+    AreaSelector, CameraBubble, CaptureMarks, ControlBar, Countdown, Preferences, RecorderPanel,
+    ScreenHighlight, Theme,
 };
 
 mod agent;
 mod agent_edits;
+mod marks;
 mod put_away;
 mod recordings;
 pub mod speech;
@@ -85,7 +87,7 @@ pub struct App {
     library: RefCell<Option<Rc<crate::library::LibraryWindow>>>,
     /// The windows put away for the one that shows.
     put_away: RefCell<put_away::PutAway>,
-    area_window: RefCell<Option<AreaSelector>>,
+    area_window: RefCell<Option<(AreaSelector, Timer)>>,
     /// Border around the display chosen in the panel, with several displays.
     screen_highlight: RefCell<Option<Highlight>>,
     next_start_id: std::cell::Cell<u64>,
@@ -130,6 +132,29 @@ struct Highlight {
     _keep_placed: Timer,
 }
 
+/// The countdown, and the marks closing in on what will be recorded.
+struct CountdownWindows {
+    ui: Countdown,
+    marks: Option<(CaptureMarks, Timer)>,
+    _tick: Timer,
+}
+
+impl CountdownWindows {
+    fn set_value(&self, value: u32) {
+        self.ui.set_value(value as i32);
+        if let Some((marks, _)) = &self.marks {
+            marks.set_value(value as i32);
+        }
+    }
+
+    fn hide(&self) {
+        let _ = self.ui.hide();
+        if let Some((marks, _)) = &self.marks {
+            let _ = marks.hide();
+        }
+    }
+}
+
 struct Panel {
     ui: RecorderPanel,
     sources: Shareable,
@@ -164,7 +189,7 @@ enum Session {
     Starting {
         /// Identifies this start so a late result from an abandoned one is ignored.
         id: u64,
-        countdown: Option<(Countdown, Timer)>,
+        countdown: Option<CountdownWindows>,
         remaining: u32,
         recorder: Option<Recorder>,
         display: DisplayInfo,
@@ -182,6 +207,25 @@ enum Session {
         _timer: Timer,
     },
     Stopping,
+}
+
+/// Keeps an overlay at `frame`, calling `placed` each time it's there, while
+/// the timer lives. AppKit and Slint nudge a new one below the menu bar.
+fn keep_placed<C: ComponentHandle + 'static>(
+    ui: &C,
+    frame: Rect,
+    every: Duration,
+    placed: impl Fn(&C) + 'static,
+) -> Timer {
+    let weak = ui.as_weak();
+    let timer = Timer::default();
+    timer.start(TimerMode::Repeated, every, move || {
+        if let Some(ui) = weak.upgrade() {
+            platform::set_frame(ui.window(), frame);
+            placed(&ui);
+        }
+    });
+    timer
 }
 
 impl App {
@@ -512,11 +556,11 @@ impl App {
             // left behind: cancel it now, and quit once it has started and
             // been discarded, or after a few seconds if it never does.
             if let Session::Starting {
-                countdown: Some((ui, _)),
+                countdown: Some(windows),
                 ..
             } = std::mem::replace(&mut *self.session.borrow_mut(), Session::Idle)
             {
-                let _ = ui.hide();
+                windows.hide();
             }
             self.agent_start_finished(Err("Visor is quitting.".into()));
             self.quit_after_start.set(Some(id));
@@ -632,6 +676,7 @@ impl App {
             ));
         }
         let _ = ui.show();
+        platform::blend_title_bar(&ui, ui.global::<Theme>().get_bg());
         platform::activate();
         self.update_screen_highlight();
     }
@@ -716,16 +761,9 @@ impl App {
         // The native window only appears once the event loop runs, and
         // AppKit and Slint then nudge it below the menu bar. Keep putting it
         // over the whole display (a no-op once it is there) while shown.
-        let timer = Timer::default();
-        {
-            let (weak, frame) = (ui.as_weak(), d.frame);
-            timer.start(TimerMode::Repeated, Duration::from_millis(200), move || {
-                if let Some(ui) = weak.upgrade() {
-                    platform::set_frame(ui.window(), frame);
-                    platform::set_click_through(ui.window());
-                }
-            });
-        }
+        let timer = keep_placed(&ui, d.frame, Duration::from_millis(200), |ui| {
+            platform::set_click_through(ui.window());
+        });
         *self.screen_highlight.borrow_mut() = Some(Highlight {
             display: d.id,
             ui,
@@ -1286,16 +1324,14 @@ impl App {
             display.frame.x as f32,
             display.frame.y as f32,
         ));
-        ui.window().set_size(LogicalSize::new(
-            display.frame.width as f32,
-            display.frame.height as f32,
-        ));
+        ui.set_display_width(display.frame.width as f32);
+        ui.set_display_height(display.frame.height as f32);
         ui.set_scale(display.scale as f32);
         let frame = display.frame;
         let id = display.id;
         ui.on_confirm(move || {
             let app = app();
-            if let Some(area) = app.area_window.borrow_mut().take() {
+            if let Some((area, _)) = app.area_window.borrow_mut().take() {
                 let rect = Rect {
                     x: frame.x + f64::from(area.get_sel_x()),
                     y: frame.y + f64::from(area.get_sel_y()),
@@ -1314,7 +1350,7 @@ impl App {
         });
         ui.on_cancel(|| {
             let app = app();
-            if let Some(area) = app.area_window.borrow_mut().take() {
+            if let Some((area, _)) = app.area_window.borrow_mut().take() {
                 let _ = area.hide();
             }
             if let Some(p) = &*app.panel.borrow() {
@@ -1333,7 +1369,9 @@ impl App {
         let _ = ui.show();
         platform::configure_overlay(&ui, Overlay::Shield);
         platform::activate();
-        *self.area_window.borrow_mut() = Some(ui);
+        // Over the whole display: an area is measured from its corner.
+        let timer = keep_placed(&ui, frame, Duration::from_millis(50), |_| {});
+        *self.area_window.borrow_mut() = Some((ui, timer));
     }
 
     // ---- recording session --------------------------------------------------
@@ -1359,6 +1397,15 @@ impl App {
             CaptureTarget::Display { .. } => Some(display.frame),
             CaptureTarget::Area { rect, .. } => Some(*rect),
             CaptureTarget::Window { .. } | CaptureTarget::App { .. } => None,
+        };
+        // What the countdown's marks close in on: a window, where it was last
+        // seen, too.
+        let marked = match &config.target {
+            CaptureTarget::Window { id } => self.panel.borrow().as_ref().and_then(|p| {
+                let window = p.sources.windows.iter().find(|w| w.id == *id)?;
+                window.frame
+            }),
+            _ => captured,
         };
         let save_dir = self.settings.borrow().save_dir.clone();
         // An agent may have started it, and named it (see `agent`).
@@ -1432,7 +1479,7 @@ impl App {
 
         let secs = self.settings.borrow().countdown_secs;
         let countdown = (secs > 0)
-            .then(|| self.show_countdown(&display, secs))
+            .then(|| self.show_countdown(&display, marked, secs))
             .flatten();
         *self.session.borrow_mut() = Session::Starting {
             id,
@@ -1542,8 +1589,15 @@ impl App {
         Ok((config, display))
     }
 
-    fn show_countdown(&self, display: &DisplayInfo, secs: u32) -> Option<(Countdown, Timer)> {
+    fn show_countdown(
+        &self,
+        display: &DisplayInfo,
+        marked: Option<Rect>,
+        secs: u32,
+    ) -> Option<CountdownWindows> {
         let ui = Countdown::new().ok()?;
+        // Before the countdown, which goes over them and has the keyboard.
+        let marks = marked.and_then(|r| self.show_marks(r, secs));
         ui.set_value(secs as i32);
         ui.window().set_position(LogicalPosition::new(
             (display.frame.x + (display.frame.width - 180.0) / 2.0) as f32,
@@ -1558,6 +1612,52 @@ impl App {
         let timer = Timer::default();
         timer.start(TimerMode::Repeated, Duration::from_secs(1), || {
             app().countdown_tick(false)
+        });
+        Some(CountdownWindows {
+            ui,
+            marks,
+            _tick: timer,
+        })
+    }
+
+    /// Marks that close in on `marked`, where what will be recorded is,
+    /// during a countdown of `secs`.
+    fn show_marks(&self, marked: Rect, secs: u32) -> Option<(CaptureMarks, Timer)> {
+        // As the camera bubble, they'd be in display recordings on Linux.
+        if cfg!(not(any(target_os = "macos", target_os = "windows"))) {
+            return None;
+        }
+        let displays: Vec<Rect> = self
+            .panel
+            .borrow()
+            .as_ref()?
+            .sources
+            .displays
+            .iter()
+            .map(|d| d.frame)
+            .collect();
+        let marks::Marks {
+            overlay,
+            target,
+            travel,
+        } = marks::around(marked, &displays)?;
+        let ui = CaptureMarks::new().ok()?;
+        ui.set_overlay_width(overlay.width as f32);
+        ui.set_overlay_height(overlay.height as f32);
+        ui.set_target_x(target.x as f32);
+        ui.set_target_y(target.y as f32);
+        ui.set_target_width(target.width as f32);
+        ui.set_target_height(target.height as f32);
+        ui.set_travel(travel as f32);
+        ui.set_total(secs as i32);
+        ui.set_value(secs as i32);
+        ui.window()
+            .set_position(LogicalPosition::new(overlay.x as f32, overlay.y as f32));
+        let _ = ui.show();
+        platform::configure_overlay(&ui, Overlay::Shield);
+        let timer = keep_placed(&ui, overlay, Duration::from_millis(50), |ui| {
+            platform::set_click_through(ui.window());
+            ui.set_placed(true);
         });
         Some((ui, timer))
     }
@@ -1575,13 +1675,13 @@ impl App {
                 return;
             };
             *remaining = if skip { 0 } else { remaining.saturating_sub(1) };
-            if let Some((ui, _)) = countdown {
-                ui.set_value(*remaining as i32);
+            if let Some(windows) = countdown {
+                windows.set_value(*remaining);
             }
             if *remaining == 0
-                && let Some((ui, _)) = countdown.take()
+                && let Some(windows) = countdown.take()
             {
-                let _ = ui.hide();
+                windows.hide();
             }
             *remaining == 0 && recorder.is_some()
         };
@@ -1620,11 +1720,11 @@ impl App {
             Err(e) => {
                 tracing::error!("could not start recording: {e:#}");
                 if let Session::Starting {
-                    countdown: Some((ui, _)),
+                    countdown: Some(windows),
                     ..
                 } = std::mem::take(&mut *self.session.borrow_mut())
                 {
-                    let _ = ui.hide();
+                    windows.hide();
                 }
                 self.return_to_panel(Some(&format!("Could not start recording: {e:#}")));
                 return;
@@ -1804,8 +1904,8 @@ impl App {
                 ..
             } => {
                 // Nothing has been recorded yet: cancel and go back to the panel.
-                if let Some((ui, _)) = countdown {
-                    let _ = ui.hide();
+                if let Some(windows) = countdown {
+                    windows.hide();
                 }
                 if let Some(dir) = self.take_more() {
                     // Back to the editor it was recording more from, once
@@ -2171,6 +2271,7 @@ impl App {
                 post(|app| app.update_dock());
                 slint::CloseRequestResponse::HideWindow
             });
+            platform::blend_title_bar(&ui, ui.global::<Theme>().get_bg());
             *self.prefs.borrow_mut() = Some(ui);
         }
         self.sync_preferences();

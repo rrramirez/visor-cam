@@ -88,6 +88,12 @@ impl Backend for MacBackend {
                         title,
                         app: app.application_name(),
                         pid: app.process_id(),
+                        frame: Some(Rect {
+                            x: f.origin.x,
+                            y: f.origin.y,
+                            width: f.size.width,
+                            height: f.size.height,
+                        }),
                     })
             })
             .collect();

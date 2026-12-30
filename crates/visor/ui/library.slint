@@ -42,6 +42,7 @@ export component Library inherits Window {
     min-height: 320px;
     background: Theme.bg;
     default-font-size: Theme.font;
+    default-font-family: "Geist";
 
     in property <[RecordingCard]> cards;
     // How many cards are selected: a click on a name renames only a lone one.
@@ -181,7 +182,7 @@ export component Library inherits Window {
                         border-radius: Theme.radius;
                         background: card.selected ? Theme.surface-3 : area.has-hover ? Theme.surface-2 : transparent;
                         border-width: card.selected ? 2px : 0px;
-                        border-color: Theme.record;
+                        border-color: Theme.accent;
                         opacity: card.readable ? 1 : 0.6;
 
                         area := TouchArea {
@@ -229,10 +230,10 @@ export component Library inherits Window {
                                     width: badge-text.preferred-width + 12px;
                                     height: 20px;
                                     border-radius: 10px;
-                                    background: card.badge == "Recording" ? Theme.record : #000000b0;
+                                    background: card.badge == "Recording" ? Theme.record : Theme.overlay;
                                     badge-text := Text {
                                         text: card.badge;
-                                        color: white;
+                                        color: card.badge == "Recording" ? Theme.on-record : Theme.text;
                                         font-size: Theme.font-small;
                                         vertical-alignment: center;
                                         horizontal-alignment: center;

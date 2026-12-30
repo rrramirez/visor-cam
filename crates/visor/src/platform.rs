@@ -84,6 +84,27 @@ pub fn focus(window: &slint::Window) {
     window.with_winit_window(|w: &winit::window::Window| w.focus_window());
 }
 
+/// Gives a window's title bar the color of what's right below it, so the two
+/// look like one, once the window exists. macOS only; elsewhere it asks for
+/// a dark title bar.
+pub fn blend_title_bar<C: slint::ComponentHandle + 'static>(ui: &C, color: slint::Color) {
+    let weak = ui.as_weak();
+    let blend = slint::spawn_local(async move {
+        let Some(ui) = weak.upgrade() else { return };
+        let Ok(window) = ui.window().winit_window().await else {
+            return;
+        };
+        window.set_theme(Some(winit::window::Theme::Dark));
+        #[cfg(target_os = "macos")]
+        macos::blend_title_bar(&window, color);
+        #[cfg(not(target_os = "macos"))]
+        let _ = color;
+    });
+    if let Err(e) = blend {
+        tracing::debug!("could not color the title bar: {e}");
+    }
+}
+
 /// Shows or hides the Dock icon (macOS). Visor is menu-bar only except while
 /// a regular window (editor, preferences) is open.
 pub fn set_dock_visible(visible: bool) {
@@ -221,8 +242,8 @@ mod macos {
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSPasteboard, NSPasteboardWriting, NSScreen,
-        NSView, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
+        NSApplication, NSApplicationActivationPolicy, NSColor, NSPasteboard, NSPasteboardWriting,
+        NSScreen, NSView, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
     };
     use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString, NSURL};
     use slint::winit_030::winit;
@@ -280,6 +301,19 @@ mod macos {
         window.setHasShadow(false);
         // Overlays appear and go instantly, without AppKit's zoom.
         window.setAnimationBehavior(NSWindowAnimationBehavior::None);
+    }
+
+    pub fn blend_title_bar(w: &winit::window::Window, color: slint::Color) {
+        let Some(window) = ns_window(w) else { return };
+        let part = |c: u8| f64::from(c) / 255.0;
+        // A transparent title bar shows the window's own background.
+        window.setTitlebarAppearsTransparent(true);
+        window.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(
+            part(color.red()),
+            part(color.green()),
+            part(color.blue()),
+            1.0,
+        )));
     }
 
     fn app() -> Option<Retained<NSApplication>> {

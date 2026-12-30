@@ -32,7 +32,8 @@ use crate::timeline::FrameCursor;
 
 /// Scaling for preview frames, on one thread: playback runs for minutes,
 /// so CPU matters more than latency (seeks are dominated by decoding).
-const PREVIEW_SCALING: scaling::Flags = scaling::Flags::FAST_BILINEAR;
+/// `FAST_BILINEAR` saves only some 6% of it, and turns dark colors green.
+const PREVIEW_SCALING: scaling::Flags = scaling::Flags::BILINEAR;
 
 /// An RGBA image ready for the UI.
 #[derive(Clone)]
