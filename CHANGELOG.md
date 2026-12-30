@@ -4,7 +4,7 @@ What's new in each version of Visor. The release script publishes the
 section for the version being released as its GitHub release notes, which
 is also what the update window shows.
 
-## Unreleased
+## 0.10.0-rc.3
 
 ### Improved
 - **A new look:** Visor is slate with off-white buttons now, and matches its new site. Red is for recording, amber for what's chosen, and red corner marks frame the video in the editor. The countdown shows what will be recorded: marks close in on the screen, window or area as it counts down (they're never in the video).
