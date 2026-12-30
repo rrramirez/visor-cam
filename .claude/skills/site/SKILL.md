@@ -6,8 +6,10 @@ user-invocable: true
 
 # Product site
 
-`site/` is the public landing page: one static `index.html`, `style.css` and images in
-`assets/`. It's deployed to Cloudflare Pages by `scripts/release-macos.sh --publish`
+`site/` is the public landing page: one static `index.html`, `style.css`, two scripts, and images
+and fonts in `assets/`. It opens with a story: you put a helmet on, its display starts, and
+scrolling shows what Visor does on the visor, a chapter at a time. Real screenshots, the feature
+grid, the steps, agents and the FAQ follow. It's deployed to Cloudflare Pages by `scripts/release-macos.sh --publish`
 (`scripts/deploy-site.sh`). So a site change committed in a feature PR **goes live with the
 next stable release**, when the feature can actually be downloaded (a release candidate
 leaves the site as it was, see `docs/releasing.md`). Don't run `deploy-site.sh`
@@ -27,7 +29,7 @@ something false?
 - **Changes a fact**: platforms or OS versions, permissions, where recordings go, network
   use (updates). Fix the FAQ, the `fineprint` line under the hero, and the `<meta>` and
   `og:` descriptions.
-- **Changes how the UI looks** in `assets/editor.webp` or `assets/panel.webp`: the screenshot is
+- **Changes how the UI looks** in `assets/` (`editor`, `clips`, `recordings`, `panel`): the screenshot is
   now stale. Don't fake one. Note it in the PR's **Not included** section and in the
   hand-over, so the user can take a new one. A new screenshot replaces the old one at the same
   size (`width` / `height` attributes), as `.webp`.
@@ -41,20 +43,33 @@ Match the existing copy:
 - Short, plain, second person: "Cut the stumbles, trim the ends and play it back at 0.5× to
   2×". No marketing superlatives, no jargon (no "MCP", "Slint", "FFmpeg", "NV12").
 - A card is an `<article>` with an `<h3>` of 2–4 words and one sentence of about 10–20 words.
-  Keep the grid even. Eight cards today, so merge related cards rather than growing to an
-  odd count.
+  Keep the grid even. Twelve cards today, so merge related cards rather than growing to a
+  number that doesn't fill its rows.
 - Talk about Visor as it is today on the platforms it ships on. Windows and Linux are "being
   built" until a release ships them.
 - Name UI controls the way the app does (*Blur an area*, *Add marker*).
 
 ## Constraints
 
-`site/_headers` sets a strict Content-Security-Policy: `default-src 'none'; img-src 'self';
-style-src 'self'`. So:
+`site/_headers` sets a strict Content-Security-Policy: only images, styles, scripts and fonts from
+the site itself. So:
 
-- no scripts at all, no inline `style="…"` attributes, and no `<style>` blocks. Styles go in
-  `style.css`.
-- no external images, fonts or embeds. Assets live in `site/assets/`.
+- no inline scripts, `style="…"` attributes or `<style>` blocks, in the page or in HTML a script
+  writes. Styles go in `style.css`; a script sets `element.style`.
+- no external images, fonts, scripts or embeds. Assets live in `site/assets/`.
+
+## The story
+
+- `world.js` is the weather, the water on the glass and the helmet, as one WebGL shader. `page.js`
+  runs the intro, the display's readouts and the chapters. Without WebGL a plain sky shows; without
+  scripts the chapters' text reads as an ordinary page.
+- `AT` in `page.js` says where each chapter starts, in screens scrolled, and `END` where the story
+  ends; `#track`'s height in `style.css` is `END` plus one screen. A new chapter needs a name in `NAMES`, a
+  `.cap` section in the same place in the page, and a label in `CALL`.
+- Nothing stands in the landscape: what's recorded hovers on the visor. The helmet's readouts
+  (power, air, pulse) are only scenery, hidden from screen readers. Never put a real claim only there.
+- The intro plays once per visit, and not with *Reduce motion* or for a link to a section.
+- The windows and lines in the story are drawings. The screenshots below it must be the real app.
 
 Keep the page accessible as it is: `alt` text on every image, a heading order without gaps,
 and real links (not buttons) for navigation.
@@ -87,7 +102,7 @@ node .claude/skills/site/check.mjs           # or: check.mjs <site-dir> <screens
 ```
 
 It serves `site/` with the exact CSP from `site/_headers` and loads it at 1280px, 820px and
-390px. It fails on CSP violations (inline styles, scripts), console errors, missing assets,
+390px, and goes to each chapter of the story. It fails on a chapter whose text doesn't show, CSP violations, console errors, missing assets,
 horizontal overflow, a ragged feature grid, links to missing anchors, images without `alt`,
 and a nav link whose heading lands under the sticky nav. Exit 0 means everything passed. It
 also prints a screenshot folder: **look at the screenshots** too, because a passing check

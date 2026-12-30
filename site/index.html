@@ -1,253 +1,522 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Visor: screen recording that stays on your Mac</title>
-  <meta name="description" content="Record your screen, camera and voice, trim it and export an MP4. Free and open source, with no account, no uploads and no tracking.">
-  <meta name="theme-color" content="#0f1015">
-  <link rel="icon" type="image/png" href="assets/favicon-64.png">
-  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-  <meta property="og:type" content="website">
-  <meta property="og:title" content="Visor: screen recording that stays on your Mac">
-  <meta property="og:description" content="Record your screen, camera and voice, trim it and export. Free, open source, no account, no cloud.">
-  <meta property="og:image" content="https://visor-cam.pages.dev/assets/og.jpg">
-  <meta property="og:url" content="https://visor-cam.pages.dev/">
-  <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="style.css">
-</head>
-<body>
-  <header class="nav">
-    <a class="brand" href="#top" aria-label="Visor home">
-      <img src="assets/favicon-64.png" alt="" width="32" height="32">
-      <span>Visor</span>
-    </a>
-    <nav aria-label="Main">
-      <a href="#features">Features</a>
-      <a href="#agents">Agents</a>
-      <a href="#faq">FAQ</a>
-      <a href="https://github.com/rrramirez/visor-cam">Source</a>
-      <a class="nav-support" href="https://ko-fi.com/visorcam">Support</a>
-    </nav>
-  </header>
-
-  <main id="top">
-    <section class="hero">
-      <img class="hero-icon" src="assets/icon-512.png" alt="Visor app icon" width="128" height="128">
-      <h1>Screen recording that <br>stays on your Mac.</h1>
-      <p class="lede">
-        Record your screen, your camera and your voice, trim out the mistakes and
-        export a video to share. No account, no uploads, no subscription.
-        Visor is free and open source.
-      </p>
-      <div class="cta">
-        <a class="button primary" href="https://github.com/rrramirez/visor-cam/releases/latest/download/Visor.dmg">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 19h14"/></svg>
-          Download for macOS
-        </a>
-        <a class="button secondary" href="https://ko-fi.com/visorcam">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></svg>
-          Support Visor
-        </a>
-      </div>
-      <p class="fineprint">macOS 14 Sonoma or later · Apple Silicon · Free</p>
-    </section>
-
-    <figure class="shot shot-editor">
-      <img src="assets/editor.webp" width="2360" height="1664"
-           alt="The Visor editor: a named recording with a camera bubble, a notification blurred out, a marker at each step, a cut on the timeline and export options.">
-    </figure>
-
-    <section id="features" class="features">
-      <h2>Everything you need for a quick walkthrough</h2>
-      <div class="grid">
-        <article>
-          <h3>Record anything</h3>
-          <p>The whole screen, one window, every window of an app, or an area you drag out.</p>
-        </article>
-        <article>
-          <h3>You, in a bubble</h3>
-          <p>Add your camera as a circle or rounded square, then drag, resize or mirror it. Visor's own controls never show up in what you record.</p>
-        </article>
-        <article>
-          <h3>Voice and system sound</h3>
-          <p>Record your microphone and your Mac's audio, from every app or just one, or narrate a video afterwards with your voice and camera.</p>
-        </article>
-        <article>
-          <h3>Pause, then carry on</h3>
-          <p>Start, stop, pause or mark a step with a shortcut from any app. If Visor crashes, the recording is saved up to the last half second.</p>
-        </article>
-        <article>
-          <h3>Edit by reading</h3>
-          <p>See what's said as text, fix a word, or delete a line to cut it from the video. Save it as subtitles, too.</p>
-        </article>
-        <article>
-          <h3>Mark each step</h3>
-          <p>Drop a marker as you go and name it later. MP4 and WebM exports get a chapter at each one.</p>
-        </article>
-        <article>
-          <h3>Cut, rearrange, speed up</h3>
-          <p>Cut the video into clips, drag them into a new order, bring back what you deleted, and play it all, or just one clip, at 0.5× to 2×.</p>
-        </article>
-        <article>
-          <h3>Remove the pauses</h3>
-          <p>One click removes every pause of 2 seconds or more where the screen stays still and nothing is heard.</p>
-        </article>
-        <article>
-          <h3>Record more, add more</h3>
-          <p>Forgot a step? Record another piece, or add a phone video or a title image, at the playhead or the end. Or start from a video.</p>
-        </article>
-        <article>
-          <h3>Blur what's private</h3>
-          <p>Hide a password, an email address or a notification, for the whole video or just a moment.</p>
-        </article>
-        <article>
-          <h3>Export your way</h3>
-          <p>MP4 or WebM at 1080p, 720p or full size, or a GIF for a chat. Reduce background noise, even out the volume, pick the cover MP4s show.</p>
-        </article>
-        <article>
-          <h3>Nothing leaves your Mac</h3>
-          <p>Recordings are plain folders on your disk, all in one window to find and open. No account, no cloud, no tracking.</p>
-        </article>
-      </div>
-    </section>
-
-    <section class="how">
-      <div class="how-text">
-        <h2>From idea to shareable video in a minute</h2>
-        <ol>
-          <li><strong>Pick what to record</strong> from the menu bar: a screen, a window, an app or an area, plus your camera and mic.</li>
-          <li><strong>Hit record.</strong> A short countdown, then a small control bar to pause, stop or start over.</li>
-          <li><strong>Name it, trim it, export it.</strong> The editor opens right away, ready for a name. Cut, speed up, export, and paste the file wherever it needs to go.</li>
-        </ol>
-      </div>
-      <figure class="shot shot-panel">
-        <img src="assets/panel.webp" width="760" height="1184" loading="lazy"
-             alt="The Visor recorder panel: choose Screen, Window, App or Area, a camera, a microphone and system audio.">
-      </figure>
-    </section>
-
-    <section id="agents" class="agents">
-      <h2>Or let an AI agent record the demo</h2>
-      <p class="agents-lede">
-        Ask Claude, Grok Build or another AI agent to show how something works,
-        and it can make the video itself.
-      </p>
-      <ul>
-        <li><strong>It records and marks each step,</strong> and pauses while it sets something up or tries again.</li>
-        <li><strong>It checks what it recorded,</strong> looking at frames where it needs to, and cuts what went wrong or where nothing happens.</li>
-        <li><strong>It finishes it off,</strong> moving clips, naming the chapters, blurring what's private and exporting it, or leaves that to you.</li>
-        <li><strong>It hands the video to you</strong> in the editor, where you can change any of its cuts or bring back what it removed.</li>
-      </ul>
-      <p>
-        It's off until you turn on <em>Let AI agents control recording</em> in
-        Preferences. Then add Visor to your agent. With Claude, in a terminal:
-      </p>
-      <pre><code>claude mcp add visor -- /Applications/Visor.app/Contents/MacOS/visor mcp</code></pre>
-      <p class="agents-note">
-        For Grok Build and other agents, add an MCP server with the
-        part after <code>--</code>: Visor's path, then <code>mcp</code>. Preferences
-        shows it, ready to copy.
-      </p>
-    </section>
-
-    <section class="support" id="support">
-      <h2>Free, open source, and kept that way by people like you</h2>
-      <p>
-        Visor has no ads, no paid tier and no data to sell. If it saves you time,
-        a small donation helps keep it maintained and brings it to Windows and Linux sooner.
-      </p>
-      <a class="button primary" href="https://ko-fi.com/visorcam">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></svg>
-        Support Visor on Ko-fi
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Visor: screen recording that stays on your Mac</title>
+    <meta
+      name="description"
+      content="Record your screen, camera and voice, cut it, transcribe it and export an MP4. Free and open source, with no account, no uploads and no tracking."
+    />
+    <meta name="theme-color" content="#20272d" />
+    <link rel="icon" type="image/png" href="assets/favicon-64.png" />
+    <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Visor: screen recording that stays on your Mac" />
+    <meta
+      property="og:description"
+      content="Record your screen, camera and voice, trim it and export. Free, open source, no account, no cloud."
+    />
+    <meta property="og:image" content="https://visor-cam.pages.dev/assets/og.jpg" />
+    <meta property="og:url" content="https://visor-cam.pages.dev/" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preload" href="assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+    <script src="world.js" defer></script>
+    <script src="page.js" defer></script>
+  </head>
+  <body>
+    <header class="nav">
+      <a class="brand" href="#top" aria-label="Visor home">
+        <img src="assets/favicon-64.png" alt="" width="26" height="26" />
+        <span>Visor</span>
       </a>
-    </section>
+      <nav aria-label="Main">
+        <a href="#features">Features</a>
+        <a href="#agents">Agents</a>
+        <a href="#faq">FAQ</a>
+        <a href="https://github.com/rrramirez/visor-cam">Source</a>
+        <a href="https://ko-fi.com/visorcam">Support</a>
+        <a class="get" href="https://github.com/rrramirez/visor-cam/releases/latest/download/Visor.dmg"
+          >Download</a
+        >
+      </nav>
+    </header>
 
-    <section id="faq" class="faq">
-      <h2>Questions</h2>
-      <details>
-        <summary>What permissions does Visor need?</summary>
-        <p>
-          Screen Recording, which macOS asks for the first time you record
-          (you may need to reopen Visor after allowing it), and the camera and
-          microphone when you choose them. Visor is signed and notarized by
-          Apple, so it opens like any app you download.
-        </p>
-      </details>
-      <details>
-        <summary>Where do my recordings go?</summary>
-        <p>
-          To <code>~/Movies/Visor</code>, one folder per recording, which you can
-          change in Preferences. Edits never touch the original tracks, so you can
-          always go back and export again.
-        </p>
-      </details>
-      <details>
-        <summary>Does Visor connect to the internet?</summary>
-        <p>
-          Only for two things, and only if you say yes. To turn speech into text,
-          it downloads a speech model once, from Hugging Face; after that it
-          listens on your Mac, and your recordings are never sent anywhere. And to
-          check for updates, it downloads a small list of versions from this site.
-          Neither sends an account or anything about what you do. Every update is
-          signed, and Visor refuses one that doesn't match its signature. You
-          can also check by hand from the menu bar: <em>Check for Updates…</em>
-        </p>
-      </details>
-      <details>
-        <summary>Can I try new versions early?</summary>
-        <p>
-          Yes. Turn on <em>Get release candidates</em> in Preferences, and updates
-          include versions that aren't finished yet. They may have bugs. You get
-          the finished version too, when it's out, and you can turn it off at any
-          time.
-        </p>
-      </details>
-      <details>
-        <summary>Can an agent record without me knowing?</summary>
-        <p>
-          No. Agents can't control Visor until you turn on <em>Let AI agents
-          control recording</em> in Preferences, and a recording an agent starts
-          says <em>Agent</em> on the control bar. Your own controls and shortcuts
-          keep working, so you can pause, stop or discard it at any time. Commands
-          only reach Visor from your own user account on your Mac. When an agent
-          looks at a frame of a recording or reads its transcript, that goes to the
-          agent and the AI service behind it, like anything else you show it.
-        </p>
-      </details>
-      <details>
-        <summary>What are the keyboard shortcuts?</summary>
-        <p>
-          From any app: <kbd>⌥⇧R</kbd> starts a recording with your last choices,
-          or stops one; <kbd>⌥⇧P</kbd> pauses or resumes; <kbd>⌥⇧M</kbd> adds a
-          marker; <kbd>⌥⇧⌫</kbd> discards. You can turn them off in Preferences,
-          which also tells you if another app already uses one.
-        </p>
-      </details>
-      <details>
-        <summary>Does it work on Windows, Linux or Intel Macs?</summary>
-        <p>
-          Not yet. Visor runs on Apple Silicon Macs today. Windows and Linux
-          versions are being built and need testers; follow the project on GitHub.
-        </p>
-      </details>
-      <details>
-        <summary>Is it really free?</summary>
-        <p>
-          Yes. Visor is open source under the GPL-3.0 licence. There's no account,
-          no trial and nothing to upgrade to. Donations are optional.
-        </p>
-      </details>
-    </section>
-  </main>
+    <main id="top">
+      <!-- The story: page.js moves everything in #stage as #track scrolls by. -->
+      <div id="track">
+        <div id="stage">
+          <canvas id="gl" aria-hidden="true"></canvas>
+          <div id="shade" aria-hidden="true"></div>
+          <svg id="align" viewBox="-300 -190 600 380" aria-hidden="true">
+            <g id="e1">
+              <path d="M-240-150h-30v30M240-150h30v30M-240 150h-30v-30M240 150h30v-30M-12 0h24M0-12v24" />
+            </g>
+            <g id="e2">
+              <path d="M-240-150h-30v30M240-150h30v30M-240 150h-30v-30M240 150h30v-30M-12 0h24M0-12v24" />
+            </g>
+          </svg>
+          <div id="view" aria-hidden="true">
+            <div id="desk">
+              <div class="win doc">
+                <div class="bar"><s></s><s></s><s></s>Release review</div>
+                <h4>Response time, by build</h4>
+                <p>Milliseconds at the 95th percentile, last twelve builds</p>
+                <svg viewBox="0 0 520 230">
+                  <g stroke="#ffffff1c"><path d="M0 20h520M0 80h520M0 140h520M0 200h520" /></g>
+                  <path
+                    d="M0 52 47 60 95 44 142 70 189 66 236 96 284 90 331 124 378 118 425 150 473 158 520 176V200H0z"
+                    fill="#ffffff10"
+                  />
+                  <path
+                    d="M0 52 47 60 95 44 142 70 189 66 236 96 284 90 331 124 378 118 425 150 473 158 520 176"
+                    fill="none"
+                    stroke="#fff"
+                    stroke-width="2.5"
+                  />
+                  <circle cx="520" cy="176" r="5" fill="#ff5a4d" />
+                  <g fill="#9aa0a6" font-size="13">
+                    <text x="0" y="222">Build 201</text>
+                    <text x="455" y="222">Build 212</text>
+                    <text x="0" y="14">400</text>
+                    <text x="0" y="194">100</text>
+                  </g>
+                </svg>
+              </div>
+              <div class="win side">
+                <div class="bar"><s></s><s></s><s></s>Talking points</div>
+                <p>What changed in the last build</p>
+                <p>Where the time went</p>
+                <p>What ships next</p>
+              </div>
+              <div id="note">
+                <span></span>
+                <div><b>Sign-in code</b><br />482 913. Don't share it with anyone.</div>
+              </div>
+              <div id="lock"><b></b><b></b><b></b><b></b></div>
+              <div id="bubble"><i></i><u></u><s></s></div>
+              <svg id="cursor" viewBox="0 0 24 24">
+                <path d="M4 2v18l5-5 3.2 7 3-1.4L12 14h7z" fill="#111" stroke="#fff" stroke-width="1.4" />
+              </svg>
+            </div>
+            <ol id="lines">
+              <li><i>0:01</i><span>Here's the release review for build 212.</span></li>
+              <li><i>0:04</i><span>Response time is down again.</span></li>
+              <li class="cut"><i>0:09</i><span>Sorry, wrong tab. Let me find the right one.</span></li>
+              <li><i>0:14</i><span>So, here's what ships next.</span></li>
+            </ol>
+            <div id="wave"></div>
+            <div id="strip">
+              <div id="clips"></div>
+              <div id="flags">
+                <span>What changed</span><span>Where time went</span><span>What ships next</span>
+              </div>
+            </div>
+          </div>
+          <section class="cap hero">
+            <h1>Screen recording that stays on your Mac.</h1>
+            <p>
+              Record your screen, your camera and your voice, then cut it and export. Free and open source.
+            </p>
+            <p class="row">
+              <a class="btn" href="https://github.com/rrramirez/visor-cam/releases/latest/download/Visor.dmg"
+                >Download for macOS</a
+              ><span>macOS 14 or later, Apple Silicon</span>
+            </p>
+          </section>
+          <section class="cap">
+            <h2>Record exactly what matters.</h2>
+            <p>The whole screen, one window, every window of an app, or an area you drag out.</p>
+          </section>
+          <section class="cap">
+            <h2>Add your face and your voice.</h2>
+            <p>Your camera in a bubble you can drag and resize, with your microphone and your Mac's sound.</p>
+          </section>
+          <section class="cap">
+            <h2>Hide what's private.</h2>
+            <p>Blur a password, an email address or a notification, for the whole video or just a moment.</p>
+          </section>
+          <section class="cap">
+            <h2>Remove the pauses.</h2>
+            <p>
+              One click removes every pause of 2 seconds or more where the screen stays still and nothing is
+              heard.
+            </p>
+          </section>
+          <section class="cap">
+            <h2>Edit by reading.</h2>
+            <p>
+              See what's said as text, fix a word, or delete a line to cut it from the video. Save it as
+              subtitles, too.
+            </p>
+          </section>
+          <section class="cap">
+            <h2>Let an agent record it.</h2>
+            <p>
+              Your AI agent makes the video, marks each step, cuts what went wrong, and hands it to you to
+              change.
+            </p>
+          </section>
+          <section class="cap big">
+            <h2>Nothing leaves your Mac.</h2>
+            <p>
+              No account, no cloud, no tracking. Your recordings are plain folders on your disk. If you let an
+              agent look at a frame or read a transcript, that goes to its AI service.
+            </p>
+          </section>
+          <div id="hud">
+            <svg id="arcs" aria-hidden="true">
+              <path id="la" />
+              <path id="lf" />
+              <path id="ra" />
+              <path id="rf" />
+              <path id="tk" />
+            </svg>
+            <div id="tape" aria-hidden="true">
+              <div id="deg"></div>
+              <i></i>
+            </div>
+            <dl id="suit" aria-hidden="true">
+              <div>
+                <dt>Power</dt>
+                <dd><b id="pw">0</b>%</dd>
+              </div>
+              <div>
+                <dt>Air</dt>
+                <dd><b id="air">0</b>%</dd>
+              </div>
+              <div>
+                <dt>Pulse</dt>
+                <dd>
+                  <b id="bpm">0</b><svg viewBox="0 0 90 26"><polyline id="ecg" /></svg>
+                </dd>
+              </div>
+              <div class="sm">
+                <dt>Inside</dt>
+                <dd><b id="tin">0</b>°</dd>
+              </div>
+              <div class="sm">
+                <dt>Outside</dt>
+                <dd><b>4</b>°</dd>
+              </div>
+            </dl>
+            <ul id="src" aria-hidden="true">
+              <li title="Screen">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="2.5" y="4" width="19" height="13" rx="2" />
+                  <path d="M8.5 21h7" /></svg
+                ><span>Screen </span><em></em>
+              </li>
+              <li title="Camera">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="2" y="6" width="13.5" height="12" rx="2.5" />
+                  <path d="M15.5 11l6-3.5v9l-6-3.5" /></svg
+                ><span>Camera </span><em></em>
+              </li>
+              <li title="Microphone">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="9" y="2.5" width="6" height="11.5" rx="3" />
+                  <path d="M5 11.5a7 7 0 0 0 14 0M12 18.5v3" /></svg
+                ><span>Microphone </span><em></em>
+              </li>
+              <li title="System sound">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M3 9.5v5h4l5 4v-13l-5 4zM15.5 9a4.2 4.2 0 0 1 0 6M18.3 6.3a8 8 0 0 1 0 11.4"
+                  /></svg
+                ><span>System sound </span><em></em>
+              </li>
+              <li id="up">Uplink<em></em></li>
+            </ul>
+            <div id="call" aria-hidden="true"></div>
+            <div id="foot">
+              <b id="tc"><i></i><span>0:00</span></b>
+              <div id="line"></div>
+              <button id="again" type="button">Replay intro</button>
+            </div>
+          </div>
+        </div>
+      </div>
 
-  <footer class="footer">
-    <p>
-      Visor is free software under the
-      <a href="https://github.com/rrramirez/visor-cam/blob/main/LICENSE">GPL-3.0</a>.
-      <a href="https://github.com/rrramirez/visor-cam">Source code</a> ·
-      <a href="https://ko-fi.com/visorcam">Support</a>
-    </p>
-  </footer>
-</body>
+      <section class="band real">
+        <h2>The editor</h2>
+        <figure>
+          <img
+            src="assets/editor.webp"
+            width="2360"
+            height="1600"
+            loading="lazy"
+            alt="The Visor editor: a recording with a camera bubble and a blurred notification, its transcript beside it, and a timeline of clips with a deleted part dimmed and one clip at 1.5×."
+          />
+          <figcaption>
+            What was said is beside the video. Delete a line and that part is cut. The text is made on your
+            Mac.
+          </figcaption>
+        </figure>
+        <div class="shots">
+          <figure>
+            <img
+              src="assets/clips.webp"
+              width="2360"
+              height="1600"
+              loading="lazy"
+              alt="The editor's Clips tools: cut at the playhead, delete or trim to a selection, remove pauses, record more, add video and set the speed."
+            />
+            <figcaption>
+              Cut, move and speed up clips. What you delete stays on the timeline, dimmed, so you can bring it
+              back.
+            </figcaption>
+          </figure>
+          <figure>
+            <img
+              src="assets/recordings.webp"
+              width="1880"
+              height="980"
+              loading="lazy"
+              alt="The Recordings window: eight recordings with their thumbnails, names, dates and lengths."
+            />
+            <figcaption>All your recordings in one window, to open, rename or move to the Trash.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section id="features" class="band features">
+        <h2>Everything you need for a quick walkthrough</h2>
+        <div class="grid">
+          <article>
+            <h3>Record anything</h3>
+            <p>The whole screen, one window, every window of an app, or an area you drag out.</p>
+          </article>
+          <article>
+            <h3>You, in a bubble</h3>
+            <p>
+              Add your camera as a circle or rounded square, then drag, resize or mirror it. Visor's own
+              controls never show up in what you record.
+            </p>
+          </article>
+          <article>
+            <h3>Voice and system sound</h3>
+            <p>
+              Record your microphone and your Mac's audio, from every app or just one, or narrate a video
+              afterwards with your voice and camera.
+            </p>
+          </article>
+          <article>
+            <h3>Pause, then carry on</h3>
+            <p>
+              Start, stop, pause or mark a step with a shortcut from any app. If Visor crashes, the recording
+              is saved up to the last half second.
+            </p>
+          </article>
+          <article>
+            <h3>Edit by reading</h3>
+            <p>
+              See what's said as text, fix a word, or delete a line to cut it from the video. Save it as
+              subtitles, too.
+            </p>
+          </article>
+          <article>
+            <h3>Mark each step</h3>
+            <p>Drop a marker as you go and name it later. MP4 and WebM exports get a chapter at each one.</p>
+          </article>
+          <article>
+            <h3>Cut, rearrange, speed up</h3>
+            <p>
+              Cut the video into clips, drag them into a new order, bring back what you deleted, and play it
+              all, or just one clip, at 0.5× to 2×.
+            </p>
+          </article>
+          <article>
+            <h3>Remove the pauses</h3>
+            <p>
+              One click removes every pause of 2 seconds or more where the screen stays still and nothing is
+              heard.
+            </p>
+          </article>
+          <article>
+            <h3>Record more, add more</h3>
+            <p>
+              Forgot a step? Record another piece, or add a phone video or a title image, at the playhead or
+              the end. Or start from a video.
+            </p>
+          </article>
+          <article>
+            <h3>Blur what's private</h3>
+            <p>Hide a password, an email address or a notification, for the whole video or just a moment.</p>
+          </article>
+          <article>
+            <h3>Export your way</h3>
+            <p>
+              MP4 or WebM at 1080p, 720p or full size, or a GIF for a chat. Reduce background noise, even out
+              the volume, pick the cover MP4s show.
+            </p>
+          </article>
+          <article>
+            <h3>Nothing leaves your Mac</h3>
+            <p>
+              Recordings are plain folders on your disk, all in one window to find and open. No account, no
+              cloud, no tracking.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section class="band how">
+        <div>
+          <h2>From idea to shareable video in a minute</h2>
+          <ol>
+            <li>
+              <strong>Pick what to record</strong> from the menu bar: a screen, a window, an app or an area,
+              plus your camera and mic.
+            </li>
+            <li>
+              <strong>Hit record.</strong> A short countdown, then a small control bar to pause, stop or start
+              over.
+            </li>
+            <li>
+              <strong>Name it, trim it, export it.</strong> The editor opens right away, ready for a name.
+              Cut, speed up, export, and paste the file wherever it needs to go.
+            </li>
+          </ol>
+        </div>
+        <img
+          src="assets/panel.webp"
+          width="760"
+          height="1120"
+          loading="lazy"
+          alt="The Visor recorder panel: choose Screen, Window, App or Area, a camera, a microphone and system audio, or start from a video."
+        />
+      </section>
+
+      <section id="agents" class="band agents">
+        <h2>Or let an AI agent record the demo</h2>
+        <p class="agents-lede">
+          Ask Claude, Grok Build or another AI agent to show how something works, and it can make the video
+          itself.
+        </p>
+        <ul>
+          <li>
+            <strong>It records and marks each step,</strong> and pauses while it sets something up or tries
+            again.
+          </li>
+          <li>
+            <strong>It checks what it recorded,</strong> looking at frames where it needs to, and cuts what
+            went wrong or where nothing happens.
+          </li>
+          <li>
+            <strong>It finishes it off,</strong> moving clips, naming the chapters, blurring what's private
+            and exporting it, or leaves that to you.
+          </li>
+          <li>
+            <strong>It hands the video to you</strong> in the editor, where you can change any of its cuts or
+            bring back what it removed.
+          </li>
+        </ul>
+        <p>
+          It's off until you turn on <em>Let AI agents control recording</em> in Preferences. Then add Visor
+          to your agent. With Claude, in a terminal:
+        </p>
+        <pre><code>claude mcp add visor -- /Applications/Visor.app/Contents/MacOS/visor mcp</code></pre>
+        <p class="agents-note">
+          For Grok Build and other agents, add an MCP server with the part after <code>--</code>: Visor's
+          path, then <code>mcp</code>. Preferences shows it, ready to copy.
+        </p>
+      </section>
+
+      <section id="faq" class="band faq">
+        <h2>Questions</h2>
+        <details>
+          <summary>What permissions does Visor need?</summary>
+          <p>
+            Screen Recording, which macOS asks for the first time you record (you may need to reopen Visor
+            after allowing it), and the camera and microphone when you choose them. Visor is signed and
+            notarized by Apple, so it opens like any app you download.
+          </p>
+        </details>
+        <details>
+          <summary>Where do my recordings go?</summary>
+          <p>
+            To <code>~/Movies/Visor</code>, one folder per recording, which you can change in Preferences.
+            Edits never touch the original tracks, so you can always go back and export again.
+          </p>
+        </details>
+        <details>
+          <summary>Does Visor connect to the internet?</summary>
+          <p>
+            Only for two things, and only if you say yes. To turn speech into text, it downloads a speech
+            model once, from Hugging Face; after that it listens on your Mac, and your recordings are never
+            sent anywhere. And to check for updates, it downloads a small list of versions from this site.
+            Neither sends an account or anything about what you do. Every update is signed, and Visor refuses
+            one that doesn't match its signature. You can also check by hand from the menu bar:
+            <em>Check for Updates…</em>
+          </p>
+        </details>
+        <details>
+          <summary>Can I try new versions early?</summary>
+          <p>
+            Yes. Turn on <em>Get release candidates</em> in Preferences, and updates include versions that
+            aren't finished yet. They may have bugs. You get the finished version too, when it's out, and you
+            can turn it off at any time.
+          </p>
+        </details>
+        <details>
+          <summary>Can an agent record without me knowing?</summary>
+          <p>
+            No. Agents can't control Visor until you turn on <em>Let AI agents control recording</em> in
+            Preferences, and a recording an agent starts says <em>Agent</em> on the control bar. Your own
+            controls and shortcuts keep working, so you can pause, stop or discard it at any time. Commands
+            only reach Visor from your own user account on your Mac. When an agent looks at a frame of a
+            recording or reads its transcript, that goes to the agent and the AI service behind it, like
+            anything else you show it.
+          </p>
+        </details>
+        <details>
+          <summary>What are the keyboard shortcuts?</summary>
+          <p>
+            From any app: <kbd>⌥⇧R</kbd> starts a recording with your last choices, or stops one;
+            <kbd>⌥⇧P</kbd> pauses or resumes; <kbd>⌥⇧M</kbd> adds a marker; <kbd>⌥⇧⌫</kbd> discards. You can
+            turn them off in Preferences, which also tells you if another app already uses one.
+          </p>
+        </details>
+        <details>
+          <summary>Does it work on Windows, Linux or Intel Macs?</summary>
+          <p>
+            Not yet. Visor runs on Apple Silicon Macs today. Windows and Linux versions are being built and
+            need testers; follow the project on GitHub.
+          </p>
+        </details>
+        <details>
+          <summary>Is it really free?</summary>
+          <p>
+            Yes. Visor is open source under the GPL-3.0 licence. There's no account, no trial and nothing to
+            upgrade to. Donations are optional.
+          </p>
+        </details>
+      </section>
+
+      <section id="support" class="band end">
+        <h2>Visor is free.</h2>
+        <p>
+          No ads, no paid tier and no data to sell. If it saves you time, a small donation helps keep it
+          maintained and brings it to Windows and Linux sooner.
+        </p>
+        <p class="row">
+          <a class="btn" href="https://github.com/rrramirez/visor-cam/releases/latest/download/Visor.dmg"
+            >Download for macOS</a
+          >
+          <a href="https://ko-fi.com/visorcam">Support Visor on Ko-fi</a>
+        </p>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p>
+        Visor is free software under the
+        <a href="https://github.com/rrramirez/visor-cam/blob/main/LICENSE">GPL-3.0</a>.
+        <a href="https://github.com/rrramirez/visor-cam">Source code</a> ·
+        <a href="https://ko-fi.com/visorcam">Support</a>
+      </p>
+    </footer>
+  </body>
 </html>
